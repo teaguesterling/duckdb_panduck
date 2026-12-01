@@ -84,10 +84,10 @@ markdown	NULL	NULL	NULL
 
 # A user registration is part of the registry, so the sniffer sees it.
 statement ok
-CALL panduck_register_doc_reader('markdown', 'read_markdown_blocks', ['.mdx']);
+CALL panduck_register_doc_reader('markdown', 'read_markdown_blocks', ['.sniffx']);
 
 query I
-SELECT panduck_sniff_format('page.mdx', NULL, NULL);
+SELECT panduck_sniff_format('page.sniffx', NULL, NULL);
 ----
 markdown
 

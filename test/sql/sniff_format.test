@@ -82,6 +82,18 @@ SELECT panduck_sniff_format('https://example.org/d/README.md?raw=1#top', NULL, N
 ----
 markdown	NULL	NULL	NULL
 
+# A URL's host is not a file name: with no path there is no suffix (panduck#223 F1). Without
+# this, 'https://wikipedia.org' read as the suffix '.org'. text/plain then follows the MIME rules.
+query IIIIII
+SELECT panduck_sniff_format('https://wikipedia.org', NULL, NULL),
+       panduck_sniff_format('https://wikipedia.org/', NULL, NULL),
+       panduck_sniff_format('https://wikipedia.org?x=1#y', NULL, NULL),
+       panduck_sniff_format('https://wikipedia.org', 'text/plain', NULL),
+       panduck_sniff_format('https://wikipedia.org/', 'text/plain', NULL),
+       panduck_sniff_format('http://example.org/a.org', NULL, NULL);
+----
+NULL	NULL	NULL	text	text	org
+
 # A user registration is part of the registry, so the sniffer sees it.
 statement ok
 CALL panduck_register_doc_reader('markdown', 'read_markdown_blocks', ['.sniffx']);

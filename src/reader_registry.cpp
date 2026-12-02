@@ -98,7 +98,9 @@ static std::string ExtOf(std::string path) {
 	}
 	const SchemeCleaner *scheme_cleaner = nullptr;
 	for (auto &cleaner : SCHEME_CLEANERS) {
-		if (path.rfind(cleaner.scheme, 0) == 0) {
+		// A scheme is case-insensitive (RFC 3986 3.1; panduck#223 F8): `HTTPS://` is `https://`.
+		auto scheme_len = strlen(cleaner.scheme);
+		if (path.size() >= scheme_len && StringUtil::CIEquals(path.c_str(), scheme_len, cleaner.scheme, scheme_len)) {
 			scheme_cleaner = &cleaner;
 			break;
 		}

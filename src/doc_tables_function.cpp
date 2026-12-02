@@ -164,9 +164,10 @@ void RegisterDocTablesFunctions(ExtensionLoader &loader) {
 	for (auto by_n : {true, false}) {
 		FunctionDescription d;
 		d.parameter_names = by_n ? vector<string> {"src", "n"} : vector<string> {"src"};
-		d.description = "Read one table of a document: the same rows as ATTACH's r.table_N. Pick it by 1-based n, or "
-		                "by id := (the first table with that id). n counts the list embedded := gives (default 'none': real "
-		                "tables only). src must be a constant path to one local document.";
+		d.description =
+		    "Read one table of a document: the same rows as ATTACH's r.table_N. Pick it by 1-based n, or "
+		    "by id := (the first table with that id). n counts the list embedded := gives (default 'none': real "
+		    "tables only). src must be a constant path to one local document.";
 		d.examples = {by_n ? "SELECT * FROM doc_table('report.docx', 1)"
 		                   : "SELECT * FROM doc_table('report.html', id := 'prices')"};
 		d.categories = {"panduck"};

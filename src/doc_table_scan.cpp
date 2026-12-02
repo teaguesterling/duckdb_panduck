@@ -256,8 +256,7 @@ vector<FoundTable> IdentifyTables(ClientContext &context, DatabaseInstance &inst
 				all.push_back(std::move(t));
 				last_real = all.size() - 1;
 				last_real_order = order;
-			} else if (kind == "block" &&
-			           embedded.Has(language)) {
+			} else if (kind == "block" && embedded.Has(language)) {
 				FoundTable t;
 				t.kind = language;
 				t.content = content;
@@ -344,8 +343,7 @@ string TablesListingSql(const vector<FoundTable> &tables, bool with_ref) {
 	if (tables.empty()) {
 		return "SELECT * FROM (VALUES (NULL::BIGINT, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, "
 		       "NULL::VARCHAR[], NULL::BIGINT, NULL::BIGINT, NULL::VARCHAR" +
-		       null_ref + "))" +
-		       cols + " WHERE false";
+		       null_ref + "))" + cols + " WHERE false";
 	}
 	string sql = "SELECT * FROM (VALUES ";
 	for (idx_t i = 0; i < tables.size(); i++) {

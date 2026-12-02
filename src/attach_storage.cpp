@@ -40,7 +40,7 @@ struct AttachPlan {
 	string path;   //!< absolute, or a local scheme passed through unchanged
 	string format; //!< 'auto' or a reader-registry format name
 	TableNames mode = TableNames::SLUGS;
-	EmbeddedKinds embedded; //!< EMBEDDED: which embedded data `tables` lists (default none)
+	EmbeddedKinds embedded;                  //!< EMBEDDED: which embedded data `tables` lists (default none)
 	vector<std::pair<string, string>> views; //!< (view name, SELECT ...), in listing order
 };
 

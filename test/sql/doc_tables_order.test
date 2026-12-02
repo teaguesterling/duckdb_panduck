@@ -12,7 +12,7 @@ require panduck
 # ---------------------------------------------------------------------------
 
 statement ok
-ATTACH 'test/fixtures/table_order.rst' AS o (TYPE panduck, TABLE_NAMES 'numbered');
+ATTACH 'test/fixtures/table_order.rst' AS o (TYPE panduck, TABLE_NAMES 'numbered', EMBEDDED 'all');
 
 query IIII
 SELECT n, view, kind, element_order FROM o.tables ORDER BY n;
@@ -23,23 +23,35 @@ SELECT n, view, kind, element_order FROM o.tables ORDER BY n;
 
 # doc_tables lists the same rows (its names are slugs, as ATTACH's default), and doc_table(src, n) is the table `tables` calls n.
 query IIII
-SELECT n, view, kind, element_order FROM doc_tables('test/fixtures/table_order.rst') ORDER BY n;
+SELECT n, view, kind, element_order FROM doc_tables('test/fixtures/table_order.rst', embedded := 'all') ORDER BY n;
 ----
 1	first	table	1
 2	first_2	json	2
 3	second	table	4
 
 query I
-SELECT a FROM doc_table('test/fixtures/table_order.rst', 2);
+SELECT a FROM doc_table('test/fixtures/table_order.rst', 2, embedded := 'all');
 ----
 1
 
 query II
-SELECT k, v FROM doc_table('test/fixtures/table_order.rst', 3);
+SELECT k, v FROM doc_table('test/fixtures/table_order.rst', 3, embedded := 'all');
 ----
 a	1
 
 query II
 SELECT k, v FROM o.table_3;
+----
+a	1
+
+# With the default, the json block leaves the list: the second real table is n = 2.
+query III
+SELECT n, view, kind FROM doc_tables('test/fixtures/table_order.rst') ORDER BY n;
+----
+1	first	table
+2	second	table
+
+query II
+SELECT k, v FROM doc_table('test/fixtures/table_order.rst', 2);
 ----
 a	1

@@ -22,7 +22,7 @@ statement ok
 SET threads = 4;
 
 statement ok
-ATTACH 'test/fixtures/attach_tables.rst' AS t4 (TYPE panduck);
+ATTACH 'test/fixtures/attach_tables.rst' AS t4 (TYPE panduck, EMBEDDED 'all');
 
 query I
 SELECT count(*) FROM t4.tables;

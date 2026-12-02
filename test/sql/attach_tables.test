@@ -10,7 +10,8 @@ require panduck
 # Spec: docs/superpowers/specs/2026-11-23-attach-documents-design.md, "The views".
 #
 # ORDER IS DOCUMENT ORDER (P2, gap 2: as the app lists them): real tables and embedded data (csv,
-# tsv, json, jsonl code blocks) in one sequence. N is the row in `tables`.
+# tsv, json, jsonl code blocks) in one sequence. N is the row in `tables`. Embedded data is
+# listed only when EMBEDDED asks for it (decision E, default 'none'; doc_tables_embedded.test).
 #
 # TABLE_NAMES 'numbered' is explicit here so these names do not depend on the slug rules,
 # which attach_names.test covers.
@@ -68,7 +69,7 @@ SELECT count(*) FROM duckdb_views() WHERE database_name = 'l' AND view_name LIKE
 # --- one sequence in document order; a broken table does not break the listing ---
 
 statement ok
-ATTACH 'test/fixtures/attach_tables.rst' AS t (TYPE panduck, TABLE_NAMES 'numbered');
+ATTACH 'test/fixtures/attach_tables.rst' AS t (TYPE panduck, TABLE_NAMES 'numbered', EMBEDDED 'all');
 
 query IIIII
 SELECT n, view, kind, title, columns FROM t.tables ORDER BY n;
@@ -121,3 +122,18 @@ query I
 SELECT count(*) FROM t.table_3;
 ----
 2
+
+# --- the default EMBEDDED 'none': only the real table is listed (decision E) ---
+
+statement ok
+ATTACH 'test/fixtures/attach_tables.rst' AS t0 (TYPE panduck, TABLE_NAMES 'numbered');
+
+query IIII
+SELECT n, view, kind, title FROM t0.tables ORDER BY n;
+----
+1	table_1	table	Prices
+
+statement error
+SELECT * FROM t0.table_2;
+----
+does not exist

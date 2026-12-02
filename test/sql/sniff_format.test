@@ -1,0 +1,357 @@
+# name: test/sql/sniff_format.test
+# description: panduck_sniff_format(name, mime, head) names the format from a file name, a MIME type and first bytes
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. duckeye (the CLI) and duckeye-android each kept their own table of suffixes,
+# MIME types and magic bytes. This function is the one copy. The order is:
+#   a strong MIME type, then the name's suffix, then the first bytes, then text/plain.
+# text/plain is weak: servers and file managers label markdown as text/plain.
+# NULL means "no answer", so a caller can fall back. It is never an error.
+# ---------------------------------------------------------------------------
+
+# --- the suffix, from the reader registry ----------------------------------
+
+query II
+SELECT n, panduck_sniff_format(n, NULL, NULL)
+FROM (VALUES ('a.md'), ('a.markdown'), ('a.html'), ('A.HTM'), ('a.pdf'), ('a.docx'), ('a.odt'),
+             ('a.epub'), ('a.rtf'), ('a.tex'), ('a.rst'), ('a.org'), ('a.ipynb'), ('a.textile'),
+             ('a.wiki'), ('a.toml'), ('a.yml'), ('a.zim'), ('a.dblocks')) t(n)
+ORDER BY n;
+----
+A.HTM	html
+a.dblocks	dblocks
+a.docx	docx
+a.epub	epub
+a.html	html
+a.ipynb	ipynb
+a.markdown	markdown
+a.md	markdown
+a.odt	odt
+a.org	org
+a.pdf	pdf
+a.rst	rst
+a.rtf	rtf
+a.tex	latex
+a.textile	textile
+a.toml	toml
+a.wiki	mediawiki
+a.yml	yaml
+a.zim	zim
+
+# A table kind names itself, not the registry's 'data': a caller picks read_csv or read_json.
+query II
+SELECT n, panduck_sniff_format(n, NULL, NULL)
+FROM (VALUES ('a.csv'), ('a.tsv'), ('a.json'), ('a.jsonl'), ('a.ndjson'), ('a.parquet'), ('a.pq'),
+             ('a.arrow'), ('a.xlsx'), ('a.txt')) t(n)
+ORDER BY n;
+----
+a.arrow	arrow
+a.csv	csv
+a.json	json
+a.jsonl	jsonl
+a.ndjson	ndjson
+a.parquet	parquet
+a.pq	parquet
+a.tsv	tsv
+a.txt	text
+a.xlsx	xlsx
+
+# Source code names its language. The registry does not claim these suffixes (they fall
+# through to code dispatch), so the sniffer names them, with one name per language.
+query II
+SELECT n, panduck_sniff_format(n, NULL, NULL)
+FROM (VALUES ('a.py'), ('a.sh'), ('a.bash'), ('a.zsh'), ('a.rb'), ('A.JS')) t(n)
+ORDER BY n;
+----
+A.JS	js
+a.bash	sh
+a.py	py
+a.rb	rb
+a.sh	sh
+a.zsh	sh
+
+# A URL's query and fragment are not part of the suffix. An unknown or missing suffix is NULL.
+query IIII
+SELECT panduck_sniff_format('https://example.org/d/README.md?raw=1#top', NULL, NULL),
+       panduck_sniff_format('photo.png', NULL, NULL),
+       panduck_sniff_format('Makefile', NULL, NULL),
+       panduck_sniff_format('dir.md/file', NULL, NULL);
+----
+markdown	NULL	NULL	NULL
+
+# A URL's host is not a file name: with no path there is no suffix (panduck#223 F1). Without
+# this, 'https://wikipedia.org' read as the suffix '.org'. text/plain then follows the MIME rules.
+query IIIIII
+SELECT panduck_sniff_format('https://wikipedia.org', NULL, NULL),
+       panduck_sniff_format('https://wikipedia.org/', NULL, NULL),
+       panduck_sniff_format('https://wikipedia.org?x=1#y', NULL, NULL),
+       panduck_sniff_format('https://wikipedia.org', 'text/plain', NULL),
+       panduck_sniff_format('https://wikipedia.org/', 'text/plain', NULL),
+       panduck_sniff_format('http://example.org/a.org', NULL, NULL);
+----
+NULL	NULL	NULL	text	text	org
+
+# A URL scheme is case-insensitive (RFC 3986 3.1; panduck#223 F8). Each row gives the
+# answer its lower-case form gives. Without this, 'HTTPS://wikipedia.org' read as '.org'.
+query III
+SELECT panduck_sniff_format('HTTPS://wikipedia.org', NULL, NULL),
+       panduck_sniff_format('Http://example.com/a.md?x=1', NULL, NULL),
+       panduck_sniff_format('Git://repo/a.md?ref=feature/x.y', NULL, NULL);
+----
+NULL	markdown	markdown
+
+# A user registration is part of the registry, so the sniffer sees it.
+statement ok
+CALL panduck_register_doc_reader('markdown', 'read_markdown_blocks', ['.sniffx']);
+
+query I
+SELECT panduck_sniff_format('page.sniffx', NULL, NULL);
+----
+markdown
+
+# --- the MIME type alone ---------------------------------------------------
+
+query II
+SELECT m, panduck_sniff_format(NULL, m, NULL)
+FROM (VALUES
+    ('text/html'), ('application/xhtml+xml'), ('text/markdown'), ('text/x-markdown'), ('text/plain'),
+    ('text/csv'), ('text/tab-separated-values'), ('application/json'), ('application/x-ndjson'),
+    ('application/jsonl'), ('application/vnd.apache.parquet'), ('application/x-parquet'),
+    ('application/pdf'), ('application/epub+zip'),
+    ('application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+    ('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+    ('application/vnd.oasis.opendocument.text'), ('application/rtf'), ('text/rtf'),
+    ('application/x-ipynb+json'), ('application/toml'), ('application/yaml'),
+    ('  Text/HTML ; charset=UTF-8')) t(m)
+ORDER BY m;
+----
+  Text/HTML ; charset=UTF-8	html
+application/epub+zip	epub
+application/json	json
+application/jsonl	jsonl
+application/pdf	pdf
+application/rtf	rtf
+application/toml	toml
+application/vnd.apache.parquet	parquet
+application/vnd.oasis.opendocument.text	odt
+application/vnd.openxmlformats-officedocument.spreadsheetml.sheet	xlsx
+application/vnd.openxmlformats-officedocument.wordprocessingml.document	docx
+application/x-ipynb+json	ipynb
+application/x-ndjson	ndjson
+application/x-parquet	parquet
+application/xhtml+xml	html
+application/yaml	yaml
+text/csv	csv
+text/html	html
+text/markdown	markdown
+text/plain	text
+text/rtf	rtf
+text/tab-separated-values	tsv
+text/x-markdown	markdown
+
+# octet-stream and an unknown type say nothing.
+query II
+SELECT panduck_sniff_format(NULL, 'application/octet-stream', NULL),
+       panduck_sniff_format(NULL, 'image/png', NULL);
+----
+NULL	NULL
+
+query III
+SELECT panduck_sniff_format('a.md', 'application/octet-stream', NULL),
+       panduck_sniff_format('a.docx', 'application/zip', NULL),
+       panduck_sniff_format('a.csv', 'image/png', NULL);
+----
+markdown	docx	csv
+
+# --- the first bytes alone -------------------------------------------------
+
+query IIII
+SELECT panduck_sniff_format(NULL, NULL, '%PDF-1.7'::BLOB),
+       panduck_sniff_format(NULL, NULL, '{\x5Crtf1\x5Cansi}'::BLOB),
+       panduck_sniff_format(NULL, NULL, 'PAR1\x15\x04'::BLOB),
+       panduck_sniff_format(NULL, NULL, '{"a": 1}'::BLOB);
+----
+pdf	rtf	parquet	json
+
+query IIII
+SELECT panduck_sniff_format(NULL, NULL, encode(chr(10) || '  { }')),
+       panduck_sniff_format(NULL, NULL, '[{"a": 1}]'::BLOB),
+       panduck_sniff_format(NULL, NULL, '{"pandoc-api-version":[1,23],"meta":{},"blocks":[]}'::BLOB),
+       panduck_sniff_format(NULL, NULL, '\xEF\xBB\xBF{"a": 1}'::BLOB);
+----
+json	json	pandoc	json
+
+# A brace or a bracket that does not start JSON is not JSON.
+query III
+SELECT panduck_sniff_format(NULL, NULL, '{% include x %}'::BLOB),
+       panduck_sniff_format(NULL, NULL, '[a link](x.md)'::BLOB),
+       panduck_sniff_format(NULL, NULL, '[section]'::BLOB);
+----
+NULL	NULL	NULL
+
+query IIII
+SELECT panduck_sniff_format(NULL, NULL, '<!DOCTYPE html><html></html>'::BLOB),
+       panduck_sniff_format(NULL, NULL, '<!doctype HTML>'::BLOB),
+       panduck_sniff_format(NULL, NULL, encode(chr(13) || chr(10) || '<HTML lang="en">')),
+       panduck_sniff_format(NULL, NULL, '\xEF\xBB\xBF<html>'::BLOB);
+----
+html	html	html	html
+
+query III
+SELECT panduck_sniff_format(NULL, NULL, '<?xml version="1.0"?><a/>'::BLOB),
+       panduck_sniff_format(NULL, NULL, '<htmlish>'::BLOB),
+       panduck_sniff_format(NULL, NULL, 'plain words'::BLOB);
+----
+NULL	NULL	NULL
+
+# A Pandoc AST is found by its key, wherever it is in the head.
+query I
+SELECT panduck_sniff_format(NULL, NULL, '{"meta":{},"pandoc-api-version":[1,23],"blocks":[]}'::BLOB);
+----
+pandoc
+
+# A shebang names the language of its interpreter, with the same names as the suffixes.
+query II
+SELECT i, panduck_sniff_format(NULL, NULL, encode(h || chr(10) || 'x'))
+FROM (VALUES (1, '#!/usr/bin/env python3'), (2, '#!/usr/bin/python3.12'), (3, '#!/bin/sh'),
+             (4, '#!/bin/bash -e'), (5, '#! /usr/bin/zsh'), (6, '#!/usr/bin/env -S ruby -w'),
+             (7, '#!/usr/bin/env node'), (8, '#!/usr/bin/env FOO=1 dash')) t(i, h)
+ORDER BY i;
+----
+1	py
+2	py
+3	sh
+4	sh
+5	sh
+6	rb
+7	js
+8	sh
+
+# Only the interpreter counts, not a word elsewhere on the line. Another interpreter is NULL.
+query IIII
+SELECT panduck_sniff_format(NULL, NULL, '#!/usr/bin/perl -w'::BLOB),
+       panduck_sniff_format(NULL, NULL, '#!/usr/bin/fish'::BLOB),
+       panduck_sniff_format(NULL, NULL, '#!/opt/python/bin/awk -f'::BLOB),
+       panduck_sniff_format(NULL, NULL, '#!'::BLOB);
+----
+NULL	NULL	NULL	NULL
+
+# Short and empty heads are no answer, not an error.
+query IIII
+SELECT panduck_sniff_format(NULL, NULL, ''::BLOB),
+       panduck_sniff_format(NULL, NULL, '%PD'::BLOB),
+       panduck_sniff_format(NULL, NULL, 'PK\x03\x04'::BLOB),
+       panduck_sniff_format(NULL, NULL, '{'::BLOB);
+----
+NULL	NULL	NULL	NULL
+
+# --- zip containers --------------------------------------------------------
+
+# One local file header: signature, 22 bytes of fields, name length, extra length, name, data.
+statement ok
+CREATE MACRO zip_entry(name, data) AS
+    unhex('504B0304' || repeat('00', 22) || lpad(to_hex(strlen(name)), 2, '0') || '000000')
+    || encode(name) || encode(data);
+
+query IIII
+SELECT panduck_sniff_format(NULL, NULL, zip_entry('mimetype', 'application/epub+zip')),
+       panduck_sniff_format(NULL, NULL, zip_entry('mimetype', 'application/vnd.oasis.opendocument.text')),
+       panduck_sniff_format(NULL, NULL, zip_entry('[Content_Types].xml', 'x') || zip_entry('word/document.xml', 'x')),
+       panduck_sniff_format(NULL, NULL, zip_entry('META-INF/container.xml', 'x'));
+----
+epub	odt	docx	epub
+
+# A zip the bytes cannot tell apart is NULL: another office format, a plain archive,
+# an ODF spreadsheet or text template, and a head cut before the telling entry.
+query IIIII
+SELECT panduck_sniff_format(NULL, NULL, zip_entry('[Content_Types].xml', 'x') || zip_entry('xl/workbook.xml', 'x')),
+       panduck_sniff_format(NULL, NULL, zip_entry('notes/a.txt', 'x')),
+       panduck_sniff_format(NULL, NULL, zip_entry('mimetype', 'application/vnd.oasis.opendocument.spreadsheet')),
+       panduck_sniff_format(NULL, NULL, zip_entry('mimetype', 'application/vnd.oasis.opendocument.text-template')),
+       panduck_sniff_format(NULL, NULL, zip_entry('word/document.xml', 'x')[1:34]);
+----
+NULL	NULL	NULL	NULL	NULL
+
+# Real files, written by Word-compatible tools, LibreOffice and pandoc.
+query II
+SELECT parse_filename(filename), panduck_sniff_format(NULL, NULL, content)
+FROM read_blob(['test/fixtures/constructs.docx', 'test/fixtures/libreoffice_outlinelvl.docx',
+                'test/fixtures/constructs.odt', 'test/fixtures/libreoffice.odt',
+                'test/fixtures/wrappers.odt', 'test/fixtures/pandoc.epub',
+                'test/fixtures/libreoffice.epub'])
+ORDER BY 1;
+----
+constructs.docx	docx
+constructs.odt	odt
+libreoffice.epub	epub
+libreoffice.odt	odt
+libreoffice_outlinelvl.docx	docx
+pandoc.epub	epub
+wrappers.odt	odt
+
+# The answer is a name that format dispatch knows.
+query I
+SELECT panduck_reader_function_for_format(panduck_sniff_format(NULL, NULL, content))
+FROM read_blob('test/fixtures/constructs_docx_no_ext');
+----
+read_docx_blocks
+
+# --- precedence ------------------------------------------------------------
+
+# text/plain is weak: a suffix that names another reader wins over it, and so do the bytes.
+query IIII
+SELECT panduck_sniff_format('README.md', 'text/plain', NULL),
+       panduck_sniff_format('https://example.org/README.md', 'text/plain; charset=utf-8', NULL),
+       panduck_sniff_format(NULL, 'text/plain', '%PDF-1.7'::BLOB),
+       panduck_sniff_format(NULL, 'text/plain', '<!DOCTYPE html>'::BLOB);
+----
+markdown	markdown	pdf	html
+
+query IIII
+SELECT panduck_sniff_format('script.py', 'text/plain', NULL),
+       panduck_sniff_format('run', 'text/plain', '#!/bin/sh'::BLOB),
+       panduck_sniff_format('notes', 'text/plain', 'plain words'::BLOB),
+       panduck_sniff_format('a.txt', 'text/plain', '{"a": 1}'::BLOB);
+----
+py	sh	text	text
+
+# A strong MIME type wins over a suffix that names another reader, and over the bytes.
+query III
+SELECT panduck_sniff_format('a.md', 'text/html', NULL),
+       panduck_sniff_format('a.ipynb', 'application/json', NULL),
+       panduck_sniff_format('a.md', 'text/csv', '%PDF-1.7'::BLOB);
+----
+html	json	csv
+
+# The suffix wins over the bytes.
+query II
+SELECT panduck_sniff_format('a.md', NULL, '<!DOCTYPE html>'::BLOB),
+       panduck_sniff_format('a.unknown', NULL, '%PDF-1.7'::BLOB);
+----
+markdown	pdf
+
+# --- NULL and empty inputs -------------------------------------------------
+
+query III
+SELECT panduck_sniff_format(NULL, NULL, NULL),
+       panduck_sniff_format('', '', ''::BLOB),
+       panduck_sniff_format(' ', ' ; charset=utf-8', NULL);
+----
+NULL	NULL	NULL
+
+# Per row, not only for constants.
+query I
+SELECT panduck_sniff_format(n, m, h)
+FROM (VALUES (1, 'a.md', NULL, NULL),
+             (2, NULL, 'text/html', NULL),
+             (3, NULL, NULL, '%PDF'::BLOB),
+             (4, NULL, NULL, NULL)) t(i, n, m, h)
+ORDER BY i;
+----
+markdown
+html
+pdf
+NULL

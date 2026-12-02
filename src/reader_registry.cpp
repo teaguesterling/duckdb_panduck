@@ -98,13 +98,26 @@ static std::string ExtOf(std::string path) {
 	}
 	const SchemeCleaner *scheme_cleaner = nullptr;
 	for (auto &cleaner : SCHEME_CLEANERS) {
-		if (path.rfind(cleaner.scheme, 0) == 0) {
+		// A scheme is case-insensitive (RFC 3986 3.1; panduck#223 F8): `HTTPS://` is `https://`.
+		auto scheme_len = strlen(cleaner.scheme);
+		if (path.size() >= scheme_len && StringUtil::CIEquals(path.c_str(), scheme_len, cleaner.scheme, scheme_len)) {
 			scheme_cleaner = &cleaner;
 			break;
 		}
 	}
 	if (scheme_cleaner && scheme_cleaner->whole_path) {
 		path = scheme_cleaner->clean(path);
+	}
+	// AN HTTP(S) HOST IS NOT A FILE NAME (panduck#223 F1). `https://wikipedia.org` has no
+	// basename, but the last-dot rule below read the host's `.org` as a suffix. The suffix
+	// comes from the path after the host only; a URL with no path has none.
+	if (scheme_cleaner && !scheme_cleaner->whole_path) {
+		auto host_start = std::string(scheme_cleaner->scheme).size();
+		auto path_start = path.find_first_of("/?#", host_start);
+		if (path_start == std::string::npos || path[path_start] != '/') {
+			return "";
+		}
+		path = path.substr(path_start);
 	}
 	auto slash = path.find_last_of("/\\");
 	auto base = slash == std::string::npos ? path : path.substr(slash + 1);

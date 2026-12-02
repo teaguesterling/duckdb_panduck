@@ -119,6 +119,33 @@ function doing both would have to lie about one of them.
 scalar `LIST` form plants a blocking aggregate that no predicate can pass, which is fine
 for a README and not for a 400-page EPUB. See [Dispatch](docs/dispatch.md).
 
+### Naming a document's format
+
+`panduck_sniff_format(name, mime, head)` answers which format a document is, from its
+file name or URL, its MIME type and its first bytes. Each argument can be NULL. The
+answer is NULL when none of them says, so a caller can fall back.
+
+The order is: a strong MIME type, then the suffix, then the first bytes, then
+`text/plain`. `text/plain` is weak, because servers put it on markdown and source files.
+A suffix that names another format wins over it. Pass at least the first 8 KiB as `head`:
+a docx names itself in the headers of its first zip members.
+
+```sql
+SELECT panduck_sniff_format('README.md', 'text/plain', NULL) AS md,
+       panduck_sniff_format(NULL, NULL, content) AS docx
+FROM read_blob('test/fixtures/constructs_docx_no_ext');
+-- md: markdown, docx: docx
+
+SELECT panduck_sniff_format('data.bin', 'text/csv', NULL) AS csv,
+       panduck_sniff_format(NULL, NULL, '#!/usr/bin/env python3'::BLOB) AS py,
+       panduck_sniff_format('x.unknown', NULL, NULL) AS nothing;
+-- csv: csv, py: py, nothing: NULL
+```
+
+A document format is its `panduck_format_for` name, so it works as `format :=`. A table
+format is its own name (`csv`, `json`, `parquet`), not `data`. Source code is its language
+(`py`, `sh`, `rb`, `js`). A JSON head with a `pandoc-api-version` key is `pandoc`.
+
 ## Reading a corpus
 
 `src` takes a plain path, a **glob**, or a `VARCHAR[]`. A list may mix formats — each path

@@ -94,6 +94,15 @@ SELECT panduck_sniff_format('https://wikipedia.org', NULL, NULL),
 ----
 NULL	NULL	NULL	text	text	org
 
+# A URL scheme is case-insensitive (RFC 3986 3.1; panduck#223 F8). Each row gives the
+# answer its lower-case form gives. Without this, 'HTTPS://wikipedia.org' read as '.org'.
+query III
+SELECT panduck_sniff_format('HTTPS://wikipedia.org', NULL, NULL),
+       panduck_sniff_format('Http://example.com/a.md?x=1', NULL, NULL),
+       panduck_sniff_format('Git://repo/a.md?ref=feature/x.y', NULL, NULL);
+----
+NULL	markdown	markdown
+
 # A user registration is part of the registry, so the sniffer sees it.
 statement ok
 CALL panduck_register_doc_reader('markdown', 'read_markdown_blocks', ['.sniffx']);

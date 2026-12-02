@@ -30,8 +30,8 @@ All views are in schema `main`. The database is read-only: `CREATE`, `DROP` and 
 | `links` | `text, address, title, element_order` |
 | `images` | `alt, address, title, element_order` |
 
-`tables` has one row per table: real tables first, then embedded data (csv, tsv, json and jsonl
-code blocks), each group in document order. `n` is the row number. `title` is the nearest
+`tables` has one row per table: real tables and embedded data (csv, tsv, json and jsonl
+code blocks) in one sequence, in document order. `n` is the row number. `title` is the nearest
 heading above the table. `columns` is NULL for embedded data, because its header is known only
 after it is parsed.
 

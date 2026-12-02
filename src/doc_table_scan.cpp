@@ -172,9 +172,9 @@ vector<FoundTable> IdentifyTables(ClientContext &context, DatabaseInstance &inst
 	if (res->HasError()) {
 		throw InvalidInputException("panduck: cannot attach '%s': %s", path, res->GetError());
 	}
-	vector<FoundTable> real, embedded;
+	vector<FoundTable> all; // document order: the query is ORDER BY element_order (P2 gap 2)
 	string heading, heading_id;
-	FoundTable *last_real = nullptr;
+	idx_t last_real = DConstants::INVALID_INDEX; // an index, not a pointer: `all` grows
 	int64_t last_real_order = -2;
 	while (auto chunk = res->Fetch()) {
 		if (chunk->size() == 0) {
@@ -192,9 +192,9 @@ vector<FoundTable> IdentifyTables(ClientContext &context, DatabaseInstance &inst
 				heading_id = chunk->GetValue(5, i).ToString();
 			} else if (type == "caption") {
 				// The vocabulary's caption belongs to the container just before it.
-				if (last_real && order == last_real_order + 1) {
-					last_real->title = content;
-					last_real->heading_id.clear();
+				if (last_real != DConstants::INVALID_INDEX && order == last_real_order + 1) {
+					all[last_real].title = content;
+					all[last_real].heading_id.clear();
 				}
 			} else if (type == "table") {
 				FoundTable t;
@@ -206,8 +206,8 @@ vector<FoundTable> IdentifyTables(ClientContext &context, DatabaseInstance &inst
 				t.rows = DataRows(content);
 				t.id = chunk->GetValue(5, i).ToString();
 				t.element_order = order;
-				real.push_back(std::move(t));
-				last_real = &real.back();
+				all.push_back(std::move(t));
+				last_real = all.size() - 1;
 				last_real_order = order;
 			} else if (kind == "block" &&
 			           (language == "csv" || language == "tsv" || language == "json" || language == "jsonl")) {
@@ -217,16 +217,9 @@ vector<FoundTable> IdentifyTables(ClientContext &context, DatabaseInstance &inst
 				t.title = heading;
 				t.heading_id = heading_id;
 				t.element_order = order;
-				embedded.push_back(std::move(t));
+				all.push_back(std::move(t));
 			}
 		}
-	}
-	vector<FoundTable> all;
-	for (auto &t : real) {
-		all.push_back(std::move(t));
-	}
-	for (auto &t : embedded) {
-		all.push_back(std::move(t));
 	}
 	for (idx_t i = 0; i < all.size(); i++) {
 		all[i].n = i + 1;

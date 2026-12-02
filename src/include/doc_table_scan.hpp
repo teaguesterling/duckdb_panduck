@@ -13,7 +13,7 @@ enum class TableNames { SLUGS, NUMBERED, NAMED_ONLY, BOTH };
 
 //! One table found at ATTACH: a real `table` block, or a csv/tsv/json/jsonl code block.
 struct FoundTable {
-	idx_t n = 0;            //!< 1-based row in `tables`: real tables first, then embedded data
+	idx_t n = 0;            //!< 1-based row in `tables`, in document order
 	string kind;            //!< 'table', 'csv', 'tsv', 'json' or 'jsonl'
 	string content;         //!< the table JSON, or the embedded text
 	string title;           //!< caption, else the nearest heading above; empty = none
@@ -31,8 +31,8 @@ string ParseFormat(const string &raw);
 string ResolveDocPath(ClientContext &context, string path);
 //! `read_panduck_doc(<path>, format := <format>)`, for embedding in SQL.
 string ReadDocSql(const string &path, const string &format);
-//! One read of the blocks, on a fresh Connection to `instance`. Real tables first, then
-//! embedded data, numbered from 1.
+//! One read of the blocks, on a fresh Connection to `instance`. Real tables and embedded
+//! data in one sequence, in document order, numbered from 1.
 vector<FoundTable> IdentifyTables(ClientContext &context, DatabaseInstance &instance, const string &path,
                                   const string &format);
 //! The SELECT that reads one table's rows.

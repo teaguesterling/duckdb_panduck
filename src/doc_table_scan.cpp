@@ -131,6 +131,53 @@ string ResolveDocPath(ClientContext &context, string path) {
 	return expanded;
 }
 
+bool EmbeddedKinds::Has(const string &kind) const {
+	return std::find(kinds.begin(), kinds.end(), kind) != kinds.end();
+}
+
+EmbeddedKinds ParseEmbedded(const Value &v, const string &label) {
+	static const vector<string> all {"csv", "tsv", "json", "jsonl"};
+	auto bad = [&](const string &got) {
+		return InvalidInputException("panduck: %s must be 'none', 'all', one of csv, tsv, json, jsonl, or a list of "
+		                             "those kinds; got %s",
+		                             label, got);
+	};
+	EmbeddedKinds out;
+	if (v.IsNull()) {
+		return out;
+	}
+	if (v.type().id() == LogicalTypeId::LIST) {
+		vector<string> shown;
+		for (auto &c : ListValue::GetChildren(v)) {
+			auto k = c.IsNull() ? string() : StringUtil::Lower(c.ToString());
+			if (std::find(all.begin(), all.end(), k) == all.end()) {
+				throw bad(v.ToString());
+			}
+			if (!out.Has(k)) {
+				out.kinds.push_back(k);
+			}
+			shown.push_back(Quote(k));
+		}
+		if (!out.kinds.empty()) {
+			out.ref_arg = "[" + StringUtil::Join(shown, ", ") + "]";
+		}
+		return out;
+	}
+	auto k = StringUtil::Lower(v.ToString());
+	if (k == "none") {
+		return out;
+	}
+	if (k == "all") {
+		out.kinds = all;
+	} else if (std::find(all.begin(), all.end(), k) != all.end()) {
+		out.kinds = {k};
+	} else {
+		throw bad("'" + v.ToString() + "'");
+	}
+	out.ref_arg = Quote(k);
+	return out;
+}
+
 string ReadDocSql(const string &path, const string &format) {
 	return "read_panduck_doc(" + Quote(path) + ", format := " + Quote(format) + ")";
 }
@@ -144,7 +191,7 @@ string ReadDocSql(const string &path, const string &format) {
 //! would have been baked into views). So the caller's reader-policy settings, registered
 //! in src/reader_registry.cpp, are copied to it first.
 vector<FoundTable> IdentifyTables(ClientContext &context, DatabaseInstance &instance, const string &path,
-                                  const string &format) {
+                                  const string &format, const EmbeddedKinds &embedded) {
 	Connection con(instance);
 	for (auto name : {"panduck_allow_registration", "panduck_enabled_readers", "panduck_disabled_readers"}) {
 		// Only a value that differs is SET. Under lock_configuration any SET fails, and an
@@ -210,7 +257,7 @@ vector<FoundTable> IdentifyTables(ClientContext &context, DatabaseInstance &inst
 				last_real = all.size() - 1;
 				last_real_order = order;
 			} else if (kind == "block" &&
-			           (language == "csv" || language == "tsv" || language == "json" || language == "jsonl")) {
+			           embedded.Has(language)) {
 				FoundTable t;
 				t.kind = language;
 				t.content = content;
@@ -290,11 +337,14 @@ vector<std::pair<string, string>> NameTables(vector<FoundTable> &tables, TableNa
 }
 
 //! `tables` is literal data baked at ATTACH, so listing it parses nothing.
-string TablesListingSql(const vector<FoundTable> &tables) {
-	const string cols = " t(n, view, kind, title, columns, element_order, rows, id)";
+string TablesListingSql(const vector<FoundTable> &tables, bool with_ref) {
+	const string cols = with_ref ? " t(n, view, kind, title, columns, element_order, rows, id, ref)"
+	                             : " t(n, view, kind, title, columns, element_order, rows, id)";
+	const string null_ref = with_ref ? ", NULL::VARCHAR" : "";
 	if (tables.empty()) {
 		return "SELECT * FROM (VALUES (NULL::BIGINT, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, "
-		       "NULL::VARCHAR[], NULL::BIGINT, NULL::BIGINT, NULL::VARCHAR))" +
+		       "NULL::VARCHAR[], NULL::BIGINT, NULL::BIGINT, NULL::VARCHAR" +
+		       null_ref + "))" +
 		       cols + " WHERE false";
 	}
 	string sql = "SELECT * FROM (VALUES ";
@@ -310,7 +360,8 @@ string TablesListingSql(const vector<FoundTable> &tables) {
 		}
 		sql += (i ? ", (" : "(") + std::to_string(t.n) + "::BIGINT, " + OrNull(t.view) + ", " + Quote(t.kind) + ", " +
 		       OrNull(t.title) + ", " + columns + ", " + std::to_string(t.element_order) + "::BIGINT, " +
-		       (t.rows < 0 ? string("NULL") : std::to_string(t.rows)) + "::BIGINT, " + OrNull(t.id) + ")";
+		       (t.rows < 0 ? string("NULL") : std::to_string(t.rows)) + "::BIGINT, " + OrNull(t.id) +
+		       (with_ref ? ", " + Quote(t.ref) : string()) + ")";
 	}
 	return sql + ")" + cols;
 }

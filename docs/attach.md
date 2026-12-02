@@ -30,8 +30,8 @@ All views are in schema `main`. The database is read-only: `CREATE`, `DROP` and 
 | `links` | `text, address, title, element_order` |
 | `images` | `alt, address, title, element_order` |
 
-`tables` has one row per table: real tables and embedded data (csv, tsv, json and jsonl
-code blocks) in one sequence, in document order. `n` is the row number. `title` is the nearest
+`tables` has one row per table, in document order. By default it lists real tables only;
+`EMBEDDED` adds embedded data (see below). `n` is the row number. `title` is the nearest
 heading above the table. `columns` is NULL for embedded data, because its header is known only
 after it is parsed.
 
@@ -56,6 +56,23 @@ values:
 ```
 panduck: TABLE_NAMES must be one of slugs, numbered, named_only, both; got 'slug'
 ```
+
+### `EMBEDDED`, default `'none'`
+
+Which embedded data (csv, tsv, json and jsonl code blocks) `tables` lists, with the real tables,
+in one sequence in document order.
+
+| Value | Rows in `tables` |
+|---|---|
+| `'none'` | real tables only |
+| `'all'` | real tables and every embedded kind above |
+| `'csv'` (or `'tsv'`, `'json'`, `'jsonl'`) | real tables and that kind |
+| `['csv', 'json']` | real tables and those kinds |
+
+An unknown kind fails at ATTACH. `r.table_N` is row N of `r.tables`, so with `'all'` a real table
+can have a higher N than with `'none'`. The `ref` column of `doc_tables` names the right call.
+YAML is not listed. **Change in v0.14.0 callers:** embedded data left `r.tables` and its
+`r.table_<N>` views go away unless ATTACH passes `EMBEDDED`.
 
 ### `TABLE_NAMES`, default `'slugs'`
 

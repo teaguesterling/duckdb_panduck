@@ -40,6 +40,7 @@ struct AttachPlan {
 	string path;   //!< absolute, or a local scheme passed through unchanged
 	string format; //!< 'auto' or a reader-registry format name
 	TableNames mode = TableNames::SLUGS;
+	EmbeddedKinds embedded; //!< EMBEDDED: which embedded data `tables` lists (default none)
 	vector<std::pair<string, string>> views; //!< (view name, SELECT ...), in listing order
 };
 
@@ -67,6 +68,9 @@ void TakeOptions(AttachOptions &options, AttachPlan &plan) {
 	for (auto it = options.options.begin(); it != options.options.end();) {
 		if (it->first == "table_names") {
 			plan.mode = ParseTableNames(it->second.ToString());
+			it = options.options.erase(it);
+		} else if (it->first == "embedded") {
+			plan.embedded = ParseEmbedded(it->second, "EMBEDDED");
 			it = options.options.erase(it);
 		} else if (it->first == "format") {
 			format = it->second.ToString();
@@ -154,7 +158,7 @@ unique_ptr<Catalog> PanduckAttach(optional_ptr<StorageExtensionInfo>, ClientCont
 
 	plan.views.emplace_back("blocks", "SELECT * FROM " + ReadDocSql(plan.path, plan.format));
 
-	auto tables = IdentifyTables(context, db.GetDatabase(), plan.path, plan.format);
+	auto tables = IdentifyTables(context, db.GetDatabase(), plan.path, plan.format, plan.embedded);
 	auto table_views = NameTables(tables, plan.mode);
 	plan.views.emplace_back("tables", TablesListingSql(tables));
 	for (auto &v : ContentViews(plan)) {

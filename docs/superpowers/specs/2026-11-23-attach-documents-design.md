@@ -178,8 +178,8 @@ works when it is absent. `<p>` is the absolute path.
 The default table is `blocks`, so `FROM r` reads the blocks: the callback sets
 `options.default_table` (measured).
 
-**`tables`** has one row per found table: real tables and embedded data in one sequence, in
-document order, as the app lists them (changed 2026-12-01, P2 gap 2: it was real tables first). `n` is the row number. `kind` is `table`, `csv`, `tsv`, `json` or `jsonl`. `title` is the
+**`tables`** has one row per found table: one row per found table, in document order. Which embedded
+kinds are listed is set by `EMBEDDED` (default `'none'`: real tables only; `'all'`, one kind, or a list of kinds; decision E, 2026-12-01). `n` is the row number. `kind` is `table`, `csv`, `tsv`, `json` or `jsonl`. `title` is the
 caption, else the nearest heading above, else NULL. `columns` is the header cells for a real
 table, and NULL for embedded data, because its header is known only after parsing. The listing
 is literal data, so it parses nothing.
@@ -211,8 +211,8 @@ ATTACH 'report.docx' AS r (TYPE panduck, TABLE_NAMES 'numbered');
 
 Rules that apply in every mode (Claude's calls):
 
-- **N is the table's row in `tables`**: real tables and embedded data, in document order, one
-  sequence. It does not depend on the mode, so `table_3` is the same table in `'numbered'` and `'both'`.
+- **N is the table's row in `tables` under the attach's `EMBEDDED` value** (document order; with the
+  default, real tables only). It does not depend on the mode, so `table_3` is the same table in `'numbered'` and `'both'`.
 - **The slug**: a table under a heading that has an `id` takes that `id`, with every `-` turned into `_` (Teague, 2026-11-23: a view name is a plain SQL identifier, so `r.my_prices`, not `r."my-prices"`). Some readers
   supply their own ids, such as an HTML `id` attribute (`test/sql/heading_ids.test`). A caption,
   or a heading with no `id`, is slugged with panduck's heading-id rule. The builder finds that

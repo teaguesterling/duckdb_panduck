@@ -948,12 +948,13 @@ needs.
 that changes the suite says so by name rather than failing three assertions later with
 `function ... does not exist`. It did exactly that on 2026-09-04.
 
-## `doc_tables(src, format := 'auto')` and `doc_table(src, n | id := ..., format := 'auto')`
+## `doc_tables(src, format := 'auto', embedded := 'none')` and `doc_table(src, n | id := ..., format := 'auto', embedded := 'none')`
 
 A document's tables in one SQL expression, with no ATTACH first (#215):
 
 ```sql
-SELECT * FROM doc_tables('report.docx');                  -- n, view, kind, title, columns, element_order, rows, id
+SELECT * FROM doc_tables('report.docx');                  -- n, view, kind, title, columns, element_order, rows, id, ref
+SELECT * FROM doc_tables('report.md', embedded := 'all'); -- with embedded csv/tsv/json/jsonl, in document order
 SELECT * FROM doc_table('report.docx', 2);                -- the rows of table 2
 SELECT * FROM doc_table('report.html', id := 'prices');   -- the first table whose id is 'prices'
 ```
@@ -966,6 +967,12 @@ ATTACH gives the table with its default `TABLE_NAMES 'slugs'`.
 - `src` must be a constant: one local document, not a glob and not a column. A network address
   fails as ATTACH fails.
 - `format` is ATTACH's `FORMAT`, checked by the same parser.
+- `embedded` is ATTACH's `EMBEDDED`: `'none'` (default, real tables only), `'all'`, one kind
+  (`'csv'`, `'tsv'`, `'json'`, `'jsonl'`) or a list of kinds. The list is in document order and
+  `n` is the row in the list the same value gives, so `doc_table(src, N)` with the default is the
+  Nth real table. An unknown kind is an error. YAML is not listed.
+- `ref` is the `doc_table(...)` call text for the row, with `format :=` and `embedded :=` when
+  they are not the defaults. Running it returns that row's table, so a caller never rebuilds `n`.
 - `doc_table` takes exactly one of `n` and `id :=`. An `n` out of range, or an id that no table
   has, fails and says how many tables the document has.
 - Two tables can share an id. Then `id :=` gives the first one, in `n` order.

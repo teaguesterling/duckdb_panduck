@@ -1,0 +1,45 @@
+# name: test/sql/doc_tables_order.test
+# description: tables are numbered in document order, real tables and embedded data in one sequence
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY (P2, gap 2). The Android app lists a page's tables in document order. panduck listed
+# real tables first, then embedded data, so `n` (and table_N, and doc_table(src, n)) named a
+# different table in the two. table_order.rst has real table, embedded json, real table.
+# Document order: 1 table, 2 json, 3 table. The old order was 1 table, 2 table, 3 json.
+# ---------------------------------------------------------------------------
+
+statement ok
+ATTACH 'test/fixtures/table_order.rst' AS o (TYPE panduck, TABLE_NAMES 'numbered');
+
+query IIII
+SELECT n, view, kind, element_order FROM o.tables ORDER BY n;
+----
+1	table_1	table	1
+2	table_2	json	2
+3	table_3	table	4
+
+# doc_tables lists the same rows, and doc_table(src, n) is the table `tables` calls n.
+query IIII
+SELECT n, view, kind, element_order FROM doc_tables('test/fixtures/table_order.rst') ORDER BY n;
+----
+1	table_1	table	1
+2	table_2	json	2
+3	table_3	table	4
+
+query I
+SELECT a FROM doc_table('test/fixtures/table_order.rst', 2);
+----
+1
+
+query II
+SELECT k, v FROM doc_table('test/fixtures/table_order.rst', 3);
+----
+a	1
+
+query II
+SELECT k, v FROM o.table_3;
+----
+a	1

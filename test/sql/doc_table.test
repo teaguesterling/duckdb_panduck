@@ -40,7 +40,7 @@ endloop
 
 # The comparison is not vacuous.
 query II
-SELECT * FROM doc_table('test/fixtures/attach_tables.rst', 1);
+SELECT * FROM doc_table('test/fixtures/attach_tables.rst', 2);
 ----
 tea	3
 

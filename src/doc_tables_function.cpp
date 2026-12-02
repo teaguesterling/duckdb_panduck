@@ -54,9 +54,18 @@ string DocFormat(const TableFunctionBindInput &input) {
 	return ParseFormat(it->second.ToString());
 }
 
+EmbeddedKinds DocEmbedded(const TableFunctionBindInput &input) {
+	auto it = input.named_parameters.find("embedded");
+	if (it == input.named_parameters.end()) {
+		return EmbeddedKinds();
+	}
+	return ParseEmbedded(it->second, "embedded");
+}
+
 //! The tables, numbered and named as ATTACH's default TABLE_NAMES 'slugs' names them.
-vector<FoundTable> ScanTables(ClientContext &context, const string &path, const string &format) {
-	auto tables = IdentifyTables(context, DatabaseInstance::GetDatabase(context), path, format);
+vector<FoundTable> ScanTables(ClientContext &context, const string &path, const string &format,
+                              const EmbeddedKinds &embedded) {
+	auto tables = IdentifyTables(context, DatabaseInstance::GetDatabase(context), path, format, embedded);
 	NameTables(tables, TableNames::SLUGS);
 	return tables;
 }
@@ -74,7 +83,16 @@ unique_ptr<TableRef> SelectRef(ClientContext &context, const string &sql) {
 unique_ptr<TableRef> DocTablesBindReplace(ClientContext &context, TableFunctionBindInput &input) {
 	auto path = DocSource(context, input, "doc_tables");
 	auto format = DocFormat(input);
-	return SelectRef(context, TablesListingSql(ScanTables(context, path, format)));
+	auto embedded = DocEmbedded(input);
+	auto tables = ScanTables(context, path, format, embedded);
+	// The ref is the call that returns this row: the source as given, then format, then embedded.
+	auto src = input.inputs[0].ToString();
+	for (auto &t : tables) {
+		t.ref = "doc_table(" + SQLString::ToString(src) + ", " + std::to_string(t.n) +
+		        (format != "auto" ? ", format := " + SQLString::ToString(format) : string()) +
+		        (embedded.ref_arg.empty() ? string() : ", embedded := " + embedded.ref_arg) + ")";
+	}
+	return SelectRef(context, TablesListingSql(tables, true));
 }
 
 //! doc_table's table: by 1-based n, or the first table (in n order) whose id matches.
@@ -87,7 +105,7 @@ unique_ptr<TableRef> DocTableBindReplace(ClientContext &context, TableFunctionBi
 	if (has_id == has_n) {
 		throw BinderException("doc_table: give exactly one of n and id := (n is 1-based, as in doc_tables)");
 	}
-	auto tables = ScanTables(context, path, format);
+	auto tables = ScanTables(context, path, format, DocEmbedded(input));
 	if (has_n) {
 		auto n = input.inputs[1].GetValue<int64_t>();
 		if (n < 1 || n > int64_t(tables.size())) {
@@ -113,13 +131,17 @@ void RegisterDocTablesFunctions(ExtensionLoader &loader) {
 	TableFunction doc_tables("doc_tables", {LogicalType::VARCHAR}, nullptr, nullptr);
 	doc_tables.bind_replace = DocTablesBindReplace;
 	panduck::AddNamedParameter(doc_tables, "format", LogicalType::VARCHAR);
+	panduck::AddNamedParameter(doc_tables, "embedded", LogicalType::ANY);
 	CreateTableFunctionInfo info(std::move(doc_tables));
 	info.on_conflict = OnCreateConflict::ALTER_ON_CONFLICT;
 	FunctionDescription desc;
 	desc.parameter_names = {"src"};
 	desc.description = "List a document's tables: the same rows as ATTACH's r.tables (n, view, kind, title, columns, "
-	                   "element_order, rows, id). src must be a constant path to one local document.";
-	desc.examples = {"SELECT * FROM doc_tables('report.docx')"};
+	                   "element_order, rows, id), plus ref, the doc_table call for the row. embedded := 'none' "
+	                   "(default), 'all', a kind (csv, tsv, json, jsonl) or a list of kinds adds embedded data, in "
+	                   "document order. src must be a constant path to one local document.";
+	desc.examples = {"SELECT * FROM doc_tables('report.docx')",
+	                 "SELECT * FROM doc_tables('report.md', embedded := 'all')"};
 	desc.categories = {"panduck"};
 	info.descriptions.push_back(desc);
 	loader.RegisterFunction(std::move(info));
@@ -133,6 +155,7 @@ void RegisterDocTablesFunctions(ExtensionLoader &loader) {
 		TableFunction fn("doc_table", args, nullptr, nullptr);
 		fn.bind_replace = DocTableBindReplace;
 		panduck::AddNamedParameter(fn, "format", LogicalType::VARCHAR);
+		panduck::AddNamedParameter(fn, "embedded", LogicalType::ANY);
 		panduck::AddNamedParameter(fn, "id", LogicalType::VARCHAR);
 		doc_table.AddFunction(fn);
 	}
@@ -141,8 +164,10 @@ void RegisterDocTablesFunctions(ExtensionLoader &loader) {
 	for (auto by_n : {true, false}) {
 		FunctionDescription d;
 		d.parameter_names = by_n ? vector<string> {"src", "n"} : vector<string> {"src"};
-		d.description = "Read one table of a document: the same rows as ATTACH's r.table_N. Pick it by 1-based n, or "
-		                "by id := (the first table with that id). src must be a constant path to one local document.";
+		d.description =
+		    "Read one table of a document: the same rows as ATTACH's r.table_N. Pick it by 1-based n, or "
+		    "by id := (the first table with that id). n counts the list embedded := gives (default 'none': real "
+		    "tables only). src must be a constant path to one local document.";
 		d.examples = {by_n ? "SELECT * FROM doc_table('report.docx', 1)"
 		                   : "SELECT * FROM doc_table('report.html', id := 'prices')"};
 		d.categories = {"panduck"};

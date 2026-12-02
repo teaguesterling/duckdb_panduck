@@ -44,7 +44,7 @@ true
 
 # embedded_data.md: two good embedded tables and one broken csv (embedded_tables.test).
 statement ok
-ATTACH 'test/fixtures/embedded_data.md' AS m (TYPE panduck, TABLE_NAMES 'numbered');
+ATTACH 'test/fixtures/embedded_data.md' AS m (TYPE panduck, TABLE_NAMES 'numbered', EMBEDDED 'all');
 
 query II
 SELECT n, kind FROM m.tables ORDER BY n;

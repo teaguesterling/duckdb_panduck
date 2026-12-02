@@ -9,14 +9,15 @@ require panduck
 # (one read of the blocks) and makes a view per table, so a listing parses none of them.
 # Spec: docs/superpowers/specs/2026-11-23-attach-documents-design.md, "The views".
 #
-# ORDER IS THE SPEC'S: real tables first, then embedded data (csv, tsv, json, jsonl code
-# blocks), each group in document order. N is the row in `tables`.
+# ORDER IS DOCUMENT ORDER (P2, gap 2: as the app lists them): real tables and embedded data (csv,
+# tsv, json, jsonl code blocks) in one sequence. N is the row in `tables`. Embedded data is
+# listed only when EMBEDDED asks for it (decision E, default 'none'; doc_tables_embedded.test).
 #
 # TABLE_NAMES 'numbered' is explicit here so these names do not depend on the slug rules,
 # which attach_names.test covers.
 #
 # attach_tables.rst is read natively, so this file needs no sibling extension. It has an
-# embedded csv BEFORE the real table, to prove the real table still comes first, and that
+# embedded csv BEFORE the real table, to prove it is numbered first (document order), and that
 # csv's cells carry a single quote and a backslash, which go into the view SQL as a literal.
 # ---------------------------------------------------------------------------
 
@@ -65,16 +66,16 @@ SELECT count(*) FROM duckdb_views() WHERE database_name = 'l' AND view_name LIKE
 ----
 0
 
-# --- real tables first, then embedded data; a broken table does not break the listing ---
+# --- one sequence in document order; a broken table does not break the listing ---
 
 statement ok
-ATTACH 'test/fixtures/attach_tables.rst' AS t (TYPE panduck, TABLE_NAMES 'numbered');
+ATTACH 'test/fixtures/attach_tables.rst' AS t (TYPE panduck, TABLE_NAMES 'numbered', EMBEDDED 'all');
 
 query IIIII
 SELECT n, view, kind, title, columns FROM t.tables ORDER BY n;
 ----
-1	table_1	table	Prices	[item, cost]
-2	table_2	csv	NULL	NULL
+1	table_1	csv	NULL	NULL
+2	table_2	table	Prices	[item, cost]
 3	table_3	json	Prices	NULL
 4	table_4	csv	Prices	NULL
 
@@ -82,8 +83,8 @@ SELECT n, view, kind, title, columns FROM t.tables ORDER BY n;
 query III
 SELECT n, rows, id FROM t.tables ORDER BY n;
 ----
-1	1	NULL
-2	NULL	NULL
+1	NULL	NULL
+2	1	NULL
 3	NULL	NULL
 4	NULL	NULL
 
@@ -93,13 +94,13 @@ SELECT string_agg(view_name, ',' ORDER BY view_name) FROM duckdb_views() WHERE d
 table_1,table_2,table_3,table_4
 
 query II
-SELECT * FROM t.table_1;
+SELECT * FROM t.table_2;
 ----
 tea	3
 
 # The quote and the backslash survive the trip through the view SQL.
 query II
-SELECT a, b FROM t.table_2 ORDER BY a;
+SELECT a, b FROM t.table_1 ORDER BY a;
 ----
 2	z
 it's	back\slash
@@ -121,3 +122,18 @@ query I
 SELECT count(*) FROM t.table_3;
 ----
 2
+
+# --- the default EMBEDDED 'none': only the real table is listed (decision E) ---
+
+statement ok
+ATTACH 'test/fixtures/attach_tables.rst' AS t0 (TYPE panduck, TABLE_NAMES 'numbered');
+
+query IIII
+SELECT n, view, kind, title FROM t0.tables ORDER BY n;
+----
+1	table_1	table	Prices
+
+statement error
+SELECT * FROM t0.table_2;
+----
+does not exist

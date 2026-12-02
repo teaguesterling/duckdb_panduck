@@ -14,34 +14,41 @@ require panduck
 # --- the same rows as r.tables: real tables, embedded data, a broken table ---
 
 statement ok
-ATTACH 'test/fixtures/attach_tables.rst' AS t (TYPE panduck);
+ATTACH 'test/fixtures/attach_tables.rst' AS t (TYPE panduck, EMBEDDED 'all');
 
+# doc_tables has one column more than r.tables: ref (decision E). The other eight are compared.
 query I
-SELECT count(*) FROM (FROM doc_tables('test/fixtures/attach_tables.rst') EXCEPT ALL FROM t.tables);
+SELECT count(*) FROM (SELECT * EXCLUDE (ref) FROM doc_tables('test/fixtures/attach_tables.rst', embedded := 'all') EXCEPT ALL FROM t.tables);
 ----
 0
 
 query I
-SELECT count(*) FROM (FROM t.tables EXCEPT ALL FROM doc_tables('test/fixtures/attach_tables.rst'));
+SELECT count(*) FROM (FROM t.tables EXCEPT ALL SELECT * EXCLUDE (ref) FROM doc_tables('test/fixtures/attach_tables.rst', embedded := 'all'));
 ----
 0
 
-# The comparison is not vacuous: the document has four tables.
+# The comparison is not vacuous: with embedded := 'all' the document has four tables.
 query I
-SELECT count(*) FROM doc_tables('test/fixtures/attach_tables.rst');
+SELECT count(*) FROM doc_tables('test/fixtures/attach_tables.rst', embedded := 'all');
 ----
 4
+
+# ref is the last column.
+query I
+SELECT string_agg(column_name, ',') FROM (DESCRIBE SELECT * FROM doc_tables('test/fixtures/attach_tables.rst'));
+----
+n,view,kind,title,columns,element_order,rows,id,ref
 
 statement ok
 ATTACH 'test/fixtures/constructs.docx' AS c (TYPE panduck);
 
 query I
-SELECT count(*) FROM (FROM doc_tables('test/fixtures/constructs.docx') EXCEPT ALL FROM c.tables);
+SELECT count(*) FROM (SELECT * EXCLUDE (ref) FROM doc_tables('test/fixtures/constructs.docx') EXCEPT ALL FROM c.tables);
 ----
 0
 
 query I
-SELECT count(*) FROM (FROM c.tables EXCEPT ALL FROM doc_tables('test/fixtures/constructs.docx'));
+SELECT count(*) FROM (FROM c.tables EXCEPT ALL SELECT * EXCLUDE (ref) FROM doc_tables('test/fixtures/constructs.docx'));
 ----
 0
 
@@ -56,7 +63,7 @@ statement ok
 ATTACH 'test/fixtures/lists.docx' AS l (TYPE panduck);
 
 query I
-SELECT count(*) FROM (FROM doc_tables('test/fixtures/lists.docx') EXCEPT ALL FROM l.tables);
+SELECT count(*) FROM (SELECT * EXCLUDE (ref) FROM doc_tables('test/fixtures/lists.docx') EXCEPT ALL FROM l.tables);
 ----
 0
 
@@ -67,7 +74,7 @@ SELECT count(*) FROM doc_tables('test/fixtures/lists.docx');
 
 # The empty listing keeps r.tables's columns and types.
 query I
-SELECT count(*) FROM ((SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_tables('test/fixtures/lists.docx')))
+SELECT count(*) FROM ((SELECT column_name, column_type FROM (DESCRIBE SELECT * EXCLUDE (ref) FROM doc_tables('test/fixtures/lists.docx')))
 	EXCEPT ALL (SELECT column_name, column_type FROM (DESCRIBE l.tables)));
 ----
 0
@@ -97,7 +104,7 @@ statement ok
 ATTACH 'test/fixtures/report [final].docx' AS rf (TYPE panduck);
 
 query I
-SELECT count(*) FROM (FROM doc_tables('test/fixtures/report [final].docx') EXCEPT ALL FROM rf.tables);
+SELECT count(*) FROM (SELECT * EXCLUDE (ref) FROM doc_tables('test/fixtures/report [final].docx') EXCEPT ALL FROM rf.tables);
 ----
 0
 
@@ -109,12 +116,12 @@ SELECT count(*) FROM doc_tables('test/fixtures/report [final].docx');
 # The same file behind ATTACH's 'panduck:' prefix: the prefix is stripped before the glob
 # check, so the two surfaces agree on this input too (review finding F5).
 query I
-SELECT count(*) FROM (FROM doc_tables('panduck:test/fixtures/report [final].docx') EXCEPT ALL FROM rf.tables);
+SELECT count(*) FROM (SELECT * EXCLUDE (ref) FROM doc_tables('panduck:test/fixtures/report [final].docx') EXCEPT ALL FROM rf.tables);
 ----
 0
 
 query I
-SELECT count(*) FROM (FROM rf.tables EXCEPT ALL FROM doc_tables('panduck:test/fixtures/report [final].docx'));
+SELECT count(*) FROM (FROM rf.tables EXCEPT ALL SELECT * EXCLUDE (ref) FROM doc_tables('panduck:test/fixtures/report [final].docx'));
 ----
 0
 

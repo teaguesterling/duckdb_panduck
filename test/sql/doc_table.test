@@ -15,23 +15,23 @@ require panduck
 # --- the same rows and types as r.table_N ---
 
 statement ok
-ATTACH 'test/fixtures/attach_tables.rst' AS t (TYPE panduck, TABLE_NAMES 'both');
+ATTACH 'test/fixtures/attach_tables.rst' AS t (TYPE panduck, TABLE_NAMES 'both', EMBEDDED 'all');
 
 # loop's end is exclusive: tables 1-3 read; table 4 is the broken csv, tested below.
 loop i 1 4
 
 query I
-SELECT count(*) FROM (FROM doc_table('test/fixtures/attach_tables.rst', ${i}) EXCEPT ALL FROM t.table_${i});
+SELECT count(*) FROM (FROM doc_table('test/fixtures/attach_tables.rst', ${i}, embedded := 'all') EXCEPT ALL FROM t.table_${i});
 ----
 0
 
 query I
-SELECT count(*) FROM (FROM t.table_${i} EXCEPT ALL FROM doc_table('test/fixtures/attach_tables.rst', ${i}));
+SELECT count(*) FROM (FROM t.table_${i} EXCEPT ALL FROM doc_table('test/fixtures/attach_tables.rst', ${i}, embedded := 'all'));
 ----
 0
 
 query I
-SELECT count(*) FROM ((SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_table('test/fixtures/attach_tables.rst', ${i})))
+SELECT count(*) FROM ((SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_table('test/fixtures/attach_tables.rst', ${i}, embedded := 'all')))
 	EXCEPT ALL (SELECT column_name, column_type FROM (DESCRIBE t.table_${i})));
 ----
 0
@@ -40,7 +40,7 @@ endloop
 
 # The comparison is not vacuous.
 query II
-SELECT * FROM doc_table('test/fixtures/attach_tables.rst', 1);
+SELECT * FROM doc_table('test/fixtures/attach_tables.rst', 2, embedded := 'all');
 ----
 tea	3
 
@@ -67,24 +67,24 @@ Note	VARCHAR
 # --- a broken embedded table fails when it is read, with its parse reason ---
 
 statement error
-SELECT * FROM doc_table('test/fixtures/attach_tables.rst', 4);
+SELECT * FROM doc_table('test/fixtures/attach_tables.rst', 4, embedded := 'all');
 ----
 unterminated quote
 
 # --- n out of range: the error says how many tables there are ---
 
 statement error
-SELECT * FROM doc_table('test/fixtures/attach_tables.rst', 0);
+SELECT * FROM doc_table('test/fixtures/attach_tables.rst', 0, embedded := 'all');
 ----
 has 4 tables
 
 statement error
-SELECT * FROM doc_table('test/fixtures/attach_tables.rst', -1);
+SELECT * FROM doc_table('test/fixtures/attach_tables.rst', -1, embedded := 'all');
 ----
 has 4 tables
 
 statement error
-SELECT * FROM doc_table('test/fixtures/attach_tables.rst', 5);
+SELECT * FROM doc_table('test/fixtures/attach_tables.rst', 5, embedded := 'all');
 ----
 has 4 tables
 

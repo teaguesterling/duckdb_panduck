@@ -1,0 +1,327 @@
+# name: test/sql/doc_tables_embedded.test
+# description: embedded := / EMBEDDED chooses which embedded data the table list holds (decision E)
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY (P2, decision E, 2026-12-01). Embedded csv/tsv/json/jsonl code blocks are data, not
+# tables the author drew, so the default list holds real tables only. A caller who wants
+# the app's list asks for it: embedded := 'all', one kind, or a list of kinds. The list is
+# always in document order, and n is the row in the list that the same value gives, so
+# doc_table(src, N) with the default is the Nth real table (the CLI's table:N).
+# `ref` is the doc_table call for a row, so no caller rebuilds n by hand.
+#
+# p2_embedded.rst, in document order: csv under Intro, a table under Prices, a yaml block and
+# a second table under the second Prices, a json block under "What's unique to each".
+# YAML stays unlisted (P2 gap 3).
+# ---------------------------------------------------------------------------
+
+# --- the default: real tables only ---
+
+query III
+SELECT n, view, kind FROM doc_tables('test/fixtures/p2_embedded.rst') ORDER BY n;
+----
+1	prices	table
+2	prices_2	table
+
+query II
+SELECT * FROM doc_table('test/fixtures/p2_embedded.rst', 1);
+----
+tea	3
+
+query II
+SELECT * FROM doc_table('test/fixtures/p2_embedded.rst', 2);
+----
+cake	5
+
+statement error
+SELECT * FROM doc_table('test/fixtures/p2_embedded.rst', 3);
+----
+has 2 tables
+
+# 'none' is the default, spelled out.
+query I
+SELECT count(*) FROM (SELECT * EXCLUDE (ref) FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := 'none')
+	EXCEPT ALL SELECT * EXCLUDE (ref) FROM doc_tables('test/fixtures/p2_embedded.rst'));
+----
+0
+
+# --- 'all': one list in document order, real and embedded mixed ---
+
+query III
+SELECT n, view, kind FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := 'all') ORDER BY n;
+----
+1	intro	csv
+2	prices	table
+3	prices_2	table
+4	whats_unique_to_each	json
+
+query II
+SELECT a, b FROM doc_table('test/fixtures/p2_embedded.rst', 1, embedded := 'all');
+----
+1	x
+
+query II
+SELECT * FROM doc_table('test/fixtures/p2_embedded.rst', 3, embedded := 'all');
+----
+cake	5
+
+query I
+SELECT j FROM doc_table('test/fixtures/p2_embedded.rst', 4, embedded := 'all');
+----
+1
+
+# n counts the list the same embedded value gives: the same n is another table under 'none'.
+query II
+SELECT * FROM doc_table('test/fixtures/p2_embedded.rst', 2, embedded := 'all');
+----
+tea	3
+
+# --- one kind, and a list of kinds ---
+
+query III
+SELECT n, view, kind FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := 'csv') ORDER BY n;
+----
+1	intro	csv
+2	prices	table
+3	prices_2	table
+
+query III
+SELECT n, view, kind FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := 'json') ORDER BY n;
+----
+1	prices	table
+2	prices_2	table
+3	whats_unique_to_each	json
+
+# A kind the document has none of adds nothing.
+query I
+SELECT count(*) FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := 'tsv');
+----
+2
+
+# The list's own order does not matter: the result is in document order.
+query III
+SELECT n, view, kind FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := ['json', 'csv']) ORDER BY n;
+----
+1	intro	csv
+2	prices	table
+3	prices_2	table
+4	whats_unique_to_each	json
+
+query III
+SELECT n, view, kind FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := ['json', 'tsv']) ORDER BY n;
+----
+1	prices	table
+2	prices_2	table
+3	whats_unique_to_each	json
+
+query I
+SELECT j FROM doc_table('test/fixtures/p2_embedded.rst', 3, embedded := ['json', 'tsv']);
+----
+1
+
+# --- an unknown kind is an error, not an empty list ---
+
+statement error
+SELECT * FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := 'xml');
+----
+embedded must be
+
+statement error
+SELECT * FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := ['csv', 'bogus']);
+----
+embedded must be
+
+statement error
+SELECT * FROM doc_table('test/fixtures/p2_embedded.rst', 1, embedded := 'xml');
+----
+embedded must be
+
+# yaml is not a listed kind (P2 gap 3), so it is unknown here.
+statement error
+SELECT * FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := 'yaml');
+----
+embedded must be
+
+# --- ref: the doc_table call for a row; running it returns that row's table ---
+
+query IT
+SELECT n, ref FROM doc_tables('test/fixtures/p2_embedded.rst') ORDER BY n;
+----
+1	doc_table('test/fixtures/p2_embedded.rst', 1)
+2	doc_table('test/fixtures/p2_embedded.rst', 2)
+
+query IT
+SELECT n, ref FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := 'all') ORDER BY n;
+----
+1	doc_table('test/fixtures/p2_embedded.rst', 1, embedded := 'all')
+2	doc_table('test/fixtures/p2_embedded.rst', 2, embedded := 'all')
+3	doc_table('test/fixtures/p2_embedded.rst', 3, embedded := 'all')
+4	doc_table('test/fixtures/p2_embedded.rst', 4, embedded := 'all')
+
+query T
+SELECT ref FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := 'json') WHERE kind = 'json';
+----
+doc_table('test/fixtures/p2_embedded.rst', 3, embedded := 'json')
+
+query T
+SELECT ref FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := ['json', 'csv']) WHERE kind = 'json';
+----
+doc_table('test/fixtures/p2_embedded.rst', 4, embedded := ['json', 'csv'])
+
+# The ref text, run as written, returns the same table.
+query II
+SELECT * FROM doc_table('test/fixtures/p2_embedded.rst', 3, embedded := 'all');
+----
+cake	5
+
+query I
+SELECT j FROM doc_table('test/fixtures/p2_embedded.rst', 4, embedded := ['json', 'csv']);
+----
+1
+
+# A format := that is not 'auto' is part of the call, so it is in the ref.
+query T
+SELECT ref FROM doc_tables('test/fixtures/p2_embedded.rst', format := 'rst') WHERE n = 1;
+----
+doc_table('test/fixtures/p2_embedded.rst', 1, format := 'rst')
+
+query II
+SELECT * FROM doc_table('test/fixtures/p2_embedded.rst', 1, format := 'rst');
+----
+tea	3
+
+# --- ATTACH ... (EMBEDDED ...): r.tables and r.table_N follow it ---
+
+statement ok
+ATTACH 'test/fixtures/p2_embedded.rst' AS d (TYPE panduck, TABLE_NAMES 'both');
+
+statement ok
+ATTACH 'test/fixtures/p2_embedded.rst' AS a (TYPE panduck, TABLE_NAMES 'both', EMBEDDED 'all');
+
+statement ok
+ATTACH 'test/fixtures/p2_embedded.rst' AS c (TYPE panduck, EMBEDDED 'csv');
+
+# The default: two rows, table_1 and table_2 are the real tables, and there is no table_3.
+query III
+SELECT n, view, kind FROM d.tables ORDER BY n;
+----
+1	prices	table
+2	prices_2	table
+
+query II
+SELECT * FROM d.table_2;
+----
+cake	5
+
+statement error
+SELECT * FROM d.table_3;
+----
+does not exist
+
+query III
+SELECT n, view, kind FROM a.tables ORDER BY n;
+----
+1	intro	csv
+2	prices	table
+3	prices_2	table
+4	whats_unique_to_each	json
+
+# table_N is row N of r.tables: with 'all', table_2 is the first real table.
+query II
+SELECT * FROM a.table_2;
+----
+tea	3
+
+query II
+SELECT a, b FROM a.table_1;
+----
+1	x
+
+query I
+SELECT j FROM a.whats_unique_to_each;
+----
+1
+
+query I
+SELECT string_agg(view, ',' ORDER BY n) FROM c.tables;
+----
+intro,prices,prices_2
+
+# doc_tables lists the rows ATTACH lists, for each value.
+query I
+SELECT count(*) FROM (SELECT * EXCLUDE (ref) FROM doc_tables('test/fixtures/p2_embedded.rst') EXCEPT ALL FROM d.tables);
+----
+0
+
+query I
+SELECT count(*) FROM (FROM a.tables EXCEPT ALL SELECT * EXCLUDE (ref) FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := 'all'));
+----
+0
+
+query I
+SELECT count(*) FROM (SELECT * EXCLUDE (ref) FROM doc_tables('test/fixtures/p2_embedded.rst', embedded := 'all') EXCEPT ALL FROM a.tables);
+----
+0
+
+# A list of kinds, and a bad value, at ATTACH.
+statement ok
+ATTACH 'test/fixtures/p2_embedded.rst' AS l (TYPE panduck, EMBEDDED ['json', 'tsv']);
+
+query I
+SELECT string_agg(view, ',' ORDER BY n) FROM l.tables;
+----
+prices,prices_2,whats_unique_to_each
+
+statement error
+ATTACH 'test/fixtures/p2_embedded.rst' AS bad (TYPE panduck, EMBEDDED 'xml');
+----
+EMBEDDED must be
+
+# --- a bound parameter: the source and the embedded value ---
+
+statement ok
+PREPARE q1 AS SELECT n, view FROM doc_tables(?, embedded := 'all') ORDER BY n;
+
+query IT
+EXECUTE q1('test/fixtures/p2_embedded.rst');
+----
+1	intro
+2	prices
+3	prices_2
+4	whats_unique_to_each
+
+statement ok
+PREPARE q2 AS SELECT n, view FROM doc_tables(?, embedded := ?) ORDER BY n;
+
+query IT
+EXECUTE q2('test/fixtures/p2_embedded.rst', 'csv');
+----
+1	intro
+2	prices
+3	prices_2
+
+statement ok
+PREPARE q3 AS SELECT * FROM doc_table(?, 3, embedded := 'all');
+
+query II
+EXECUTE q3('test/fixtures/p2_embedded.rst');
+----
+cake	5
+
+statement ok
+SET VARIABLE p = 'test/fixtures/p2_embedded.rst';
+
+query I
+SELECT count(*) FROM doc_tables(getvariable('p'), embedded := 'all');
+----
+4
+
+statement ok
+CREATE MACRO mt(p, e) AS TABLE SELECT n, view FROM doc_tables(p, embedded := e);
+
+query I
+SELECT count(*) FROM mt('test/fixtures/p2_embedded.rst', 'json');
+----
+3

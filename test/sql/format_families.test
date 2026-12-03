@@ -303,9 +303,8 @@ true
 # about the file's head. That detector's time grows faster than linearly in the
 # length of one line (measured: a 7,800-character line took seconds), so a .log
 # holding minified JSON or a stack dump on one line made a format-less read hang.
-# panduck_log_head is the exact text the detector gets: at most 8 KB, each line
-# cut to 512 characters. A log line that duck_hunt matches starts with its
-# signal (a timestamp, 'error[E...]', 'FAILED'), so the cut keeps the signal.
+# panduck_log_head is the exact text a guess (no format) gives the detector: at
+# most 8 KB, each line cut to 512 characters. Bare 'log' gives it the raw head.
 query III
 SELECT strlen(h) <= 8192,
        list_max(list_transform(string_split(h, chr(10)), lambda l: length(l))) <= 512,
@@ -329,18 +328,24 @@ SELECT panduck_log_head('test/fixtures/pic.png') IS NULL;
 ----
 true
 
-# A JSON REPORT ON ONE LINE IS NOT CUT FOR ITS SECOND LOOK. duck_hunt's JSON
-# formats (eslint_json, ruff_json, ...) parse the whole document to match it, so
-# a cut line can never match. When the cut head matches nothing, the detector
-# looks again at panduck_log_json_head: the same head, but a line that is one
-# whole JSON value ({...} or [...]) is kept whole. Other long lines stay cut.
-query III
-SELECT list_max(list_transform(string_split(panduck_log_head(f), chr(10)), lambda l: length(l))) <= 512,
-       panduck_log_json_head(f) = c,
-       panduck_log_json_head('test/fixtures/long_line.log') IS NULL
-FROM (SELECT filename AS f, content AS c FROM read_text('test/fixtures/report_json.log'));
+# THE GUESS NEVER ANSWERS FROM A CUT LINE. A cut line can make duck_hunt match the
+# wrong format: a JSON-lines log whose lines pass 512 bytes was read as gcc_text,
+# with no error. So the guess (format 'auto') asks the detector only when the cut
+# shortened no line; then the cut head is the raw head, and the answer is the one
+# bare 'log' gets. When the cut shortened a line, the guess answers '' (no match)
+# without asking duck_hunt, and the read takes today's path.
+query II
+SELECT panduck_detect_log_format('test/fixtures/long_line.log', 'auto'),
+       panduck_detect_log_format('test/fixtures/report_json.log', 'auto');
 ----
-true	true	true
+(empty)	(empty)
+
+# A head whose lines are all short goes to duck_hunt. It is not loaded here, so
+# the answer is NULL: "the detector is unavailable", not "no match".
+query I
+SELECT panduck_detect_log_format('test/fixtures/build_errors.log', 'auto') IS NULL;
+----
+true
 
 # ---------------------------------------------------------------------------
 # doc_tables LISTS A LOG THROUGH THE SAME CHECKS AS doc_table. A log has one

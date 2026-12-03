@@ -110,76 +110,50 @@ bool ReadHead(ClientContext &context, const std::string &path, std::string &out)
 //! 3,900 characters 1.7 s, 7,800 characters 7.0 s). A log line that duck_hunt matches
 //! starts with its signal (a timestamp, a level, 'error[E...]', 'FAILED'), and 512 bytes
 //! keeps a whole line of any of its formats' samples while bounding each line's cost.
-//! A JSON report on one line is the exception: see PrepareLogHead.
+//! The cut is for the guess only (see DetectLogFormatUncached).
 constexpr idx_t LOG_SNIFF_LINE_BYTES = 512;
 
-//! True when a line is one whole JSON value: its first and last non-blank bytes are
-//! '{' and '}', or '[' and ']'.
-bool IsJsonValueLine(const std::string &line) {
-	auto first = line.find_first_not_of(" \t\r");
-	auto last = line.find_last_not_of(" \t\r");
-	if (first == std::string::npos) {
-		return false;
-	}
-	return (line[first] == '{' && line[last] == '}') || (line[first] == '[' && line[last] == ']');
-}
-
-//! The texts the detector gets from a raw head, or false for a binary head. Only a NUL
+//! The text the detector gets from a raw head, or false for a binary head. Only a NUL
 //! byte makes a head binary: a build log with one Latin-1 byte is still a log.
-//!
-//! `cut` has each line cut to LOG_SNIFF_LINE_BYTES. `json` is the same, except that a
-//! line that is one whole JSON value is kept whole; it is set only when the cut
-//! shortened such a line. duck_hunt's JSON formats (eslint_json, ruff_json, ...) parse
-//! the whole document to match it, so a JSON report written on one line matches only
-//! when the detector sees all of it. In both texts, every invalid UTF-8 byte (a Latin-1
-//! byte, or a sequence cut by the byte limits) becomes '?'.
-bool PrepareLogHead(const std::string &raw, std::string &cut, std::string *json = nullptr) {
+//! With `cut_lines`, each line is cut to LOG_SNIFF_LINE_BYTES, and `shortened` says
+//! whether any line was. Every invalid UTF-8 byte (a Latin-1 byte, or a sequence cut
+//! by a byte limit) becomes '?'.
+bool PrepareLogHead(const std::string &raw, std::string &out, bool cut_lines, bool *shortened = nullptr) {
 	if (raw.find('\0') != std::string::npos) {
 		return false;
 	}
-	cut.clear();
-	cut.reserve(raw.size());
-	std::string whole;
-	bool kept_json = false;
-	idx_t start = 0;
-	while (start < raw.size()) {
-		auto end = raw.find('\n', start);
-		auto len = (end == std::string::npos ? raw.size() : end) - start;
-		auto line = raw.substr(start, len);
-		auto shortened = line.substr(0, LOG_SNIFF_LINE_BYTES);
-		bool keep = line.size() > LOG_SNIFF_LINE_BYTES && IsJsonValueLine(line);
-		kept_json = kept_json || keep;
-		cut += shortened;
-		whole += keep ? line : shortened;
-		if (end == std::string::npos) {
-			break;
+	bool any_cut = false;
+	if (!cut_lines) {
+		out = raw;
+	} else {
+		out.clear();
+		out.reserve(raw.size());
+		idx_t start = 0;
+		while (start < raw.size()) {
+			auto end = raw.find('\n', start);
+			auto len = (end == std::string::npos ? raw.size() : end) - start;
+			any_cut = any_cut || len > LOG_SNIFF_LINE_BYTES;
+			out.append(raw, start, MinValue<idx_t>(len, LOG_SNIFF_LINE_BYTES));
+			if (end == std::string::npos) {
+				break;
+			}
+			out += '\n';
+			start = end + 1;
 		}
-		cut += '\n';
-		whole += '\n';
-		start = end + 1;
 	}
-	if (!cut.empty()) {
-		Utf8Proc::MakeValid(&cut[0], cut.size());
+	if (!out.empty()) {
+		Utf8Proc::MakeValid(&out[0], out.size());
 	}
-	if (json && kept_json) {
-		Utf8Proc::MakeValid(&whole[0], whole.size());
-		*json = std::move(whole);
+	if (shortened) {
+		*shortened = any_cut;
 	}
 	return true;
 }
 
-//! The head of `path` as the detector first gets it. False when the file cannot be read or is binary.
+//! The head of `path` as the guess gets it: each line cut. False when the file cannot be read or is binary.
 bool ReadLogHead(ClientContext &context, const std::string &path, std::string &out) {
 	std::string raw;
-	return ReadHead(context, path, raw) && PrepareLogHead(raw, out);
-}
-
-//! The head the detector gets on its second look, or false when there is none: no line
-//! that is one whole JSON value was cut, or the file cannot be read or is binary.
-bool ReadLogJsonHead(ClientContext &context, const std::string &path, std::string &out) {
-	std::string raw, cut;
-	out.clear();
-	return ReadHead(context, path, raw) && PrepareLogHead(raw, cut, &out) && !out.empty();
+	return ReadHead(context, path, raw) && PrepareLogHead(raw, out, true);
 }
 
 //! One detection per path per query. Dispatch SQL names the detector in several places
@@ -214,37 +188,38 @@ bool AskDetector(ClientContext &context, const std::string &head, std::string &f
 	return true;
 }
 
-//! TWO LOOKS, CUT HEAD FIRST. The cut head bounds the detector's time and matches every
-//! log whose lines start with their signal, JSON-lines logs included. Only when it
-//! matches nothing, and the cut shortened a line that is one whole JSON value, does the
-//! detector see that line whole. A JSON head of 8 KB can take seconds (measured on
-//! duck_hunt v1.14.0: about 2 s for an array of objects, about 7.5 s for one string of
-//! 8,000 characters), so a log the cut head matches never pays for it.
+//! EACH ANSWER IS DUCK_HUNT'S OWN, OR NONE. A cut line can make the detector match the
+//! wrong format (a JSON-lines log whose lines pass 512 bytes matched gcc_text), and the
+//! read then returns junk with no error. So panduck never asks about a cut line.
 //!
-//! THE SECOND LOOK IS FOR BARE 'log' ONLY (`json_look`). There the caller asked for
-//! detection, and may wait for it. A read with no format only guesses, and a guess
-//! stays cheap: it takes the first look alone.
-bool DetectLogFormatUncached(ClientContext &context, const std::string &path, bool json_look,
+//! BARE 'log' (`raw_head`) gives the detector the raw head: duck_hunt's own answer. The
+//! cost is the detector's own: about 13 s for an 8 KB head around one 7,800-byte line
+//! (measured on duck_hunt v1.14.0). The caller asked for detection, and may wait.
+//!
+//! THE GUESS (no format) must stay cheap, so it cuts each line. When the cut shortened
+//! a line, it does not guess ("" without asking duck_hunt). Otherwise the cut head is
+//! the raw head, and the answer is the one bare 'log' gets.
+bool DetectLogFormatUncached(ClientContext &context, const std::string &path, bool raw_head,
                              std::string &format) {
-	std::string raw, head, json;
-	if (!ReadHead(context, path, raw) || !PrepareLogHead(raw, head, &json)) {
+	std::string raw, head;
+	bool shortened = false;
+	if (!ReadHead(context, path, raw) || !PrepareLogHead(raw, head, !raw_head, &shortened)) {
 		return false;
 	}
-	if (!AskDetector(context, head, format)) {
-		return false;
+	if (shortened) {
+		format.clear();
+		return true;
 	}
-	if (json_look && format.empty() && !json.empty()) {
-		return AskDetector(context, json, format);
-	}
-	return true;
+	return AskDetector(context, head, format);
 }
 
 //! duck_hunt_detect_format over the file's head: the canonical format name, "" when
-//! no parser claims it (duck_hunt says 'unknown'), or false when duck_hunt or the file is unavailable.
-//! `json_look` allows the second look (see DetectLogFormatUncached); the answer is kept per path and per look.
-bool DetectLogFormat(ClientContext &context, const std::string &path, bool json_look, std::string &format) {
+//! no parser claims it (duck_hunt says 'unknown') or the guess declines, or false when
+//! duck_hunt or the file is unavailable. `raw_head` picks bare 'log' over the guess (see
+//! DetectLogFormatUncached); the answer is kept per path and per head kind.
+bool DetectLogFormat(ClientContext &context, const std::string &path, bool raw_head, std::string &format) {
 	auto cache = context.registered_state->GetOrCreate<LogDetectCache>("panduck_log_detect");
-	auto key = (json_look ? "json:" : "cut:") + path;
+	auto key = (raw_head ? "raw:" : "cut:") + path;
 	{
 		lock_guard<mutex> l(cache->lock);
 		auto hit = cache->answers.find(key);
@@ -254,7 +229,7 @@ bool DetectLogFormat(ClientContext &context, const std::string &path, bool json_
 		}
 	}
 	LogDetectCache::Answer answer;
-	answer.ok = DetectLogFormatUncached(context, path, json_look, answer.format);
+	answer.ok = DetectLogFormatUncached(context, path, raw_head, answer.format);
 	lock_guard<mutex> l(cache->lock);
 	cache->answers[key] = answer;
 	format = answer.format;
@@ -348,7 +323,7 @@ void DetectLogFormatFun(DataChunk &args, ExpressionState &state, Vector &result)
 	auto &context = panduck::ClientContextOf(state);
 	TwoVarchar(args, result, LogicalType::VARCHAR, [&](const std::string &path, const std::string &format) {
 		std::string out;
-		// With no format ('auto') this is a guess: the first look only.
+		// With no format ('auto') this is a guess: the cut head, and no answer from a cut line.
 		if (!IsLogRead(context, path, format) || !DetectLogFormat(context, path, format != "auto", out)) {
 			return Value(LogicalType::VARCHAR);
 		}
@@ -408,20 +383,12 @@ void GuessFamilyFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	});
 }
 
-//! The text duck_hunt's detector gets for a file: its first 8 KB, each line cut to 512
+//! The text a guess gives duck_hunt's detector for a file: its first 8 KB, each line cut to 512
 //! bytes, invalid UTF-8 replaced. NULL for a binary (NUL-holding) or unreadable file.
 void LogHeadFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &context = panduck::ClientContextOf(state);
 	VarcharToVarchar(args, result,
 	                 [&](const std::string &path, std::string &out) { return ReadLogHead(context, path, out); });
-}
-
-//! The text the detector gets on its second look: the head with each line that is one
-//! whole JSON value kept whole. NULL when there is no second look.
-void LogJsonHeadFun(DataChunk &args, ExpressionState &state, Vector &result) {
-	auto &context = panduck::ClientContextOf(state);
-	VarcharToVarchar(args, result,
-	                 [&](const std::string &path, std::string &out) { return ReadLogJsonHead(context, path, out); });
 }
 
 // ------------------------------------------------------------------ table fn
@@ -533,9 +500,9 @@ void RegisterReaderFamilies(ExtensionLoader &loader) {
 	detect.SetFallible();
 	RegisterScalar(loader, detect, {"path", "format"},
 	               "duck_hunt's detected log format for a file's first 8 KB: '' when none matches, NULL when duck_hunt "
-	               "or the file is unavailable, or when the read is not a log read. With format 'auto' (a guess) "
-	               "the detector sees panduck_log_head only; otherwise also panduck_log_json_head when the first "
-	               "look matches nothing.",
+	               "or the file is unavailable, or when the read is not a log read. Bare 'log' gives the detector the "
+	               "raw head. With format 'auto' (a guess) it gets panduck_log_head, and only when no line was cut; "
+	               "else the answer is ''.",
 	               {"panduck_detect_log_format('build.log', 'log')"});
 
 	ScalarFunction known("panduck_log_format_known", {LogicalType::VARCHAR, LogicalType::VARCHAR},
@@ -549,18 +516,10 @@ void RegisterReaderFamilies(ExtensionLoader &loader) {
 	ScalarFunction head("panduck_log_head", {LogicalType::VARCHAR}, LogicalType::VARCHAR, LogHeadFun);
 	head.SetFallible();
 	RegisterScalar(loader, head, {"path"},
-	               "The text panduck gives duck_hunt's format detector for a file: the first 8 KB, each line cut to "
+	               "The text a guess (no format) gives duck_hunt's format detector for a file: the first 8 KB, each line cut to "
 	               "512 bytes, invalid UTF-8 bytes replaced by '?'. NULL for a binary file (one holding a NUL byte) "
 	               "or one that cannot be read.",
 	               {"panduck_log_head('build.log')"});
-
-	ScalarFunction json_head("panduck_log_json_head", {LogicalType::VARCHAR}, LogicalType::VARCHAR, LogJsonHeadFun);
-	json_head.SetFallible();
-	RegisterScalar(loader, json_head, {"path"},
-	               "The text duck_hunt's format detector gets on its second look, when panduck_log_head matched no "
-	               "format: the same head, but a line that is one whole JSON value is not cut. NULL when no such line "
-	               "was cut.",
-	               {"panduck_log_json_head('report.log')"});
 
 	ScalarFunction guess("panduck_guess_family", {LogicalType::VARCHAR}, LogicalType::VARCHAR, GuessFamilyFun);
 	guess.SetFallible();

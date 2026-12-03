@@ -159,24 +159,23 @@ family, and a read that sets one fails with an error.
 - panduck validates a named sub-format with duck_hunt before the read. Without this,
   `read_duck_hunt_log` reads an unknown second argument as a path. Sub-formats that start
   with `regexp:` or `config:` go to duck_hunt unchanged.
-- Bare `log` runs `duck_hunt_detect_format` on the first 8 KB of the file. If no format
-  matches, the read fails. duck_hunt alone returns 0 rows, which looks like a clean log.
-- Before detection, panduck cuts each line of the head to 512 bytes, because the
-  detector's time grows faster than linearly with the length of one line. Only a NUL byte
-  makes a head binary; other invalid UTF-8 bytes become `?`. `panduck_log_head(path)`
-  returns the exact text that the detector gets. A read detects once per file per query.
-- duck_hunt's JSON formats (`eslint_json`, `ruff_json` and others) parse the whole
-  document, so a JSON report on one line does not match when its line is cut. With bare
-  `log`, when the cut head matches no format and the cut shortened a line that is one
-  whole JSON value, the detector looks again at `panduck_log_json_head(path)`: the same
-  head, with that line kept whole. The second look costs what duck_hunt's detector costs
-  on a long line: about 2 s for an 8 KB JSON array, and up to about 7.5 s for an 8 KB
-  line that is mostly one string (measured on duck_hunt v1.14.0). A log that the cut
-  head matches does not pay for it.
-- A read with no format takes the first look only, so the guess stays fast (under 0.2 s
-  for an 8 KB head). A `.log` that holds a one-line JSON report is then not guessed: give
-  `format := 'log'` or `'log:<format>'`. A JSON report larger than 8 KB is not detected
-  by either look: name its format.
+- Bare `log` runs `duck_hunt_detect_format` on the first 8 KB of the file, as it is, so
+  its answer is duck_hunt's own. If no format matches, the read fails. duck_hunt alone
+  returns 0 rows, which looks like a clean log. Only a NUL byte makes a head binary;
+  other invalid UTF-8 bytes become `?`. A read detects once per file per query.
+- Bare `log` costs what duck_hunt's detector costs. Its time grows faster than linearly
+  with the length of one line, so an 8 KB head that is one long line takes about 13 s
+  (measured on duck_hunt v1.14.0: a cargo log around one 7,800-character line). A head
+  of short lines takes about 0.01 s.
+- A read with no format guesses `log` for a `.log` file that duck_hunt detects. To keep
+  the guess fast, panduck cuts each line of the head to 512 bytes first.
+  `panduck_log_head(path)` returns that cut head. A cut line can make the detector match
+  the wrong format, so when the cut shortens any line, panduck does not guess, and the
+  read takes the path it took before format families. When no line is cut, the cut
+  head is the whole head, and the guess is the format that bare `log` detects. A `.log`
+  with a line longer than 512 bytes in its first 8 KB (a JSON report, JSON lines, a
+  stack dump) is therefore not guessed: give `format := 'log'` or `'log:<format>'`. A
+  JSON report larger than 8 KB is not detected: name its format.
 - `doc_table(..., format := 'log:...')` returns duck_hunt's event table as it is. A log has
   one table, so `n` is 1. `doc_tables` lists that one table without reading the file. It
   applies the same checks as `doc_table` (the policy gate, the installed extension and the

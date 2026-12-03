@@ -55,7 +55,9 @@ constexpr idx_t LOG_SNIFF_BYTES = 8192;
 //! A function that is absent from the catalog cannot appear in panduck's macro
 //! SQL -- the whole CASE binds before any arm runs -- so detection lives here.
 //! Never throws: every failure answers NULL, and the caller decides what that means.
-bool AskDuckHunt(ClientContext &context, const std::string &sql, const Value &arg, Value &out) {
+//! When the query itself fails, `error_type` (if given) gets the type of its error.
+bool AskDuckHunt(ClientContext &context, const std::string &sql, const Value &arg, Value &out,
+                 ExceptionType *error_type = nullptr) {
 	try {
 		if (!ExtensionHelper::TryAutoLoadExtension(context, "duck_hunt")) {
 			return false;
@@ -63,11 +65,17 @@ bool AskDuckHunt(ClientContext &context, const std::string &sql, const Value &ar
 		Connection con(DatabaseInstance::GetDatabase(context));
 		auto stmt = con.Prepare(sql);
 		if (stmt->HasError()) {
+			if (error_type) {
+				*error_type = stmt->GetErrorObject().Type();
+			}
 			return false;
 		}
 		vector<Value> args {arg};
 		auto res = stmt->Execute(args);
 		if (res->HasError()) {
+			if (error_type) {
+				*error_type = res->GetErrorType();
+			}
 			return false;
 		}
 		auto chunk = res->Fetch();
@@ -289,7 +297,12 @@ void DetectLogFormatFun(DataChunk &args, ExpressionState &state, Vector &result)
 //! raises "Unknown format" for one it does not know -- which read_duck_hunt_log
 //! does NOT do, because there an unknown 2nd argument is read as a path. So this
 //! accepts exactly duck_hunt's set (formats, aliases, groups, comma lists) and
-//! copies none of it. NULL when duck_hunt is unavailable.
+//! copies none of it.
+//!
+//! ONLY A BINDER ERROR MEANS "UNKNOWN". The name is checked when the query binds
+//! ("Binder Error: Unknown format"). Some parsers then fail on the empty content
+//! the check gives them (eslint_json, unity_test_xml and 8 more raise an Invalid
+//! Input Error, measured on duck_hunt v1.14.0); duck_hunt knew those names.
 void LogFormatKnownFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &context = panduck::ClientContextOf(state);
 	TwoVarchar(args, result, LogicalType::BOOLEAN, [&](const std::string &path, const std::string &format) {
@@ -297,9 +310,10 @@ void LogFormatKnownFun(DataChunk &args, ExpressionState &state, Vector &result) 
 			return Value(LogicalType::BOOLEAN);
 		}
 		Value v;
+		ExceptionType error_type = ExceptionType::INVALID;
 		bool ok = AskDuckHunt(context, "SELECT count(*) FROM parse_duck_hunt_log('', $1::VARCHAR)",
-		                      Value(format.substr(format.find(':') + 1)), v);
-		return Value::BOOLEAN(ok);
+		                      Value(format.substr(format.find(':') + 1)), v, &error_type);
+		return Value::BOOLEAN(ok || (error_type != ExceptionType::INVALID && error_type != ExceptionType::BINDER));
 	});
 }
 

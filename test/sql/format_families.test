@@ -329,6 +329,19 @@ SELECT panduck_log_head('test/fixtures/pic.png') IS NULL;
 ----
 true
 
+# A JSON REPORT ON ONE LINE IS NOT CUT FOR ITS SECOND LOOK. duck_hunt's JSON
+# formats (eslint_json, ruff_json, ...) parse the whole document to match it, so
+# a cut line can never match. When the cut head matches nothing, the detector
+# looks again at panduck_log_json_head: the same head, but a line that is one
+# whole JSON value ({...} or [...]) is kept whole. Other long lines stay cut.
+query III
+SELECT list_max(list_transform(string_split(panduck_log_head(f), chr(10)), lambda l: length(l))) <= 512,
+       panduck_log_json_head(f) = c,
+       panduck_log_json_head('test/fixtures/long_line.log') IS NULL
+FROM (SELECT filename AS f, content AS c FROM read_text('test/fixtures/report_json.log'));
+----
+true	true	true
+
 # ---------------------------------------------------------------------------
 # doc_tables LISTS A LOG THROUGH THE SAME CHECKS AS doc_table. A log has one
 # table, so doc_tables lists it without reading the file; but a disabled 'log'

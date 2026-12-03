@@ -165,6 +165,18 @@ family, and a read that sets one fails with an error.
   detector's time grows faster than linearly with the length of one line. Only a NUL byte
   makes a head binary; other invalid UTF-8 bytes become `?`. `panduck_log_head(path)`
   returns the exact text that the detector gets. A read detects once per file per query.
+- duck_hunt's JSON formats (`eslint_json`, `ruff_json` and others) parse the whole
+  document, so a JSON report on one line does not match when its line is cut. With bare
+  `log`, when the cut head matches no format and the cut shortened a line that is one
+  whole JSON value, the detector looks again at `panduck_log_json_head(path)`: the same
+  head, with that line kept whole. The second look costs what duck_hunt's detector costs
+  on a long line: about 2 s for an 8 KB JSON array, and up to about 7.5 s for an 8 KB
+  line that is mostly one string (measured on duck_hunt v1.14.0). A log that the cut
+  head matches does not pay for it.
+- A read with no format takes the first look only, so the guess stays fast (under 0.2 s
+  for an 8 KB head). A `.log` that holds a one-line JSON report is then not guessed: give
+  `format := 'log'` or `'log:<format>'`. A JSON report larger than 8 KB is not detected
+  by either look: name its format.
 - `doc_table(..., format := 'log:...')` returns duck_hunt's event table as it is. A log has
   one table, so `n` is 1. `doc_tables` lists that one table without reading the file. It
   applies the same checks as `doc_table` (the policy gate, the installed extension and the

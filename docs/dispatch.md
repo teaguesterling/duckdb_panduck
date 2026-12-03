@@ -168,8 +168,8 @@ family, and a read that sets one fails with an error.
 - `doc_table(..., format := 'log:...')` returns duck_hunt's event table as it is. A log has
   one table, so `n` is 1. `doc_tables` lists that one table without reading the file. It
   applies the same checks as `doc_table` (the policy gate, the installed extension and the
-  sub-format), and fails with the same error. It does not check that the file exists: a
-  missing file is found when `doc_table` reads it.
+  sub-format), and fails with the same error. A missing file also fails, when
+  `doc_tables` attaches the path.
 - `read_panduck_doc` and `doc_reader` return duck_blocks. There is one `heading` per
   duck_hunt group (group, then scope, then unit), in the order each group first occurs.
   Under each heading there is one `paragraph` per event, which holds the event's message.

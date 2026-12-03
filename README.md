@@ -387,6 +387,10 @@ it.
 is the derived dispatch table. Adding a reader means flipping one row from `planned` to
 `implemented` — dispatch picks it up with no code change. See [Dispatch](docs/dispatch.md).
 
+`panduck_reader_families()` lists the format families. `format := 'log:cargo_build'`,
+`'ast:python'` or `'transcript:claude-code'` reads through duck_hunt, sitting_duck or
+quackie_stack. See [Format families](docs/dispatch.md#format-families).
+
 ## Installing
 
 ```sql

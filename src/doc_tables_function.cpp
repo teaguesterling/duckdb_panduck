@@ -8,6 +8,7 @@
 
 #include "doc_tables_function.hpp"
 #include "doc_table_scan.hpp"
+#include "reader_families.hpp"
 
 #include "panduck_duckdb_compat.hpp"
 
@@ -84,7 +85,17 @@ unique_ptr<TableRef> DocTablesBindReplace(ClientContext &context, TableFunctionB
 	auto path = DocSource(context, input, "doc_tables");
 	auto format = DocFormat(input);
 	auto embedded = DocEmbedded(input);
-	auto tables = ScanTables(context, path, format, embedded);
+	vector<FoundTable> tables;
+	if (readers::FormatFamilyOf(format) == "log") {
+		// A log IS one table: duck_hunt's event table. Listed without reading it; doc_table
+		// reads it, through the same checks as a document read.
+		FoundTable t;
+		t.n = 1;
+		t.kind = "log";
+		tables.push_back(t);
+	} else {
+		tables = ScanTables(context, path, format, embedded);
+	}
 	// The ref is the call that returns this row: the source as given, then format, then embedded.
 	auto src = input.inputs[0].ToString();
 	for (auto &t : tables) {
@@ -104,6 +115,14 @@ unique_ptr<TableRef> DocTableBindReplace(ClientContext &context, TableFunctionBi
 	bool has_n = input.inputs.size() > 1 && !input.inputs[1].IsNull();
 	if (has_id == has_n) {
 		throw BinderException("doc_table: give exactly one of n and id := (n is 1-based, as in doc_tables)");
+	}
+	if (readers::FormatFamilyOf(format) == "log") {
+		// format := 'log:...' returns duck_hunt's event table as it is. A log has one table.
+		if (!has_n || input.inputs[1].GetValue<int64_t>() != 1) {
+			throw InvalidInputException("doc_table: a log has one table, n = 1; '%s' read as %s", path, format);
+		}
+		return SelectRef(context, "SELECT * FROM panduck_log_events(" + SQLString::ToString(path) + ", " +
+		                              SQLString::ToString(format) + ")");
 	}
 	auto tables = ScanTables(context, path, format, DocEmbedded(input));
 	if (has_n) {

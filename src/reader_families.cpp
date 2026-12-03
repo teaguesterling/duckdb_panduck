@@ -1,0 +1,352 @@
+#include "reader_families.hpp"
+#include "reader_registry.hpp"
+#include "panduck_duckdb_compat.hpp"
+
+#include "duckdb/common/file_system.hpp"
+#include "duckdb/common/string_util.hpp"
+#include "duckdb/function/scalar_function.hpp"
+#include "duckdb/function/table_function.hpp"
+#include "duckdb/main/connection.hpp"
+#include "duckdb/main/database.hpp"
+#include "duckdb/main/extension/extension_loader.hpp"
+#include "duckdb/main/extension_helper.hpp"
+#include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
+#include "duckdb/parser/parsed_data/create_table_function_info.hpp"
+
+#include <vector>
+
+namespace duckdb {
+namespace readers {
+
+namespace {
+
+//! The built-in rows. Extension self-registration of a family is not built: no
+//! sibling registers with panduck today.
+const FormatFamily FAMILIES[] = {
+    {"ast", "sitting_duck", "ast_to_blocks", "language"},
+    {"log", "duck_hunt", "read_duck_hunt_log", "format"},
+    {"transcript", "quackie_stack", "read_session", "runtime"},
+};
+
+const FormatFamily *FindFamily(const std::string &name) {
+	for (auto &f : FAMILIES) {
+		if (name == f.family) {
+			return &f;
+		}
+	}
+	return nullptr;
+}
+
+std::string FamilyList() {
+	vector<string> names;
+	for (auto &f : FAMILIES) {
+		names.push_back(f.family);
+	}
+	return StringUtil::Join(names, ", ");
+}
+
+//! duck_hunt peeks this many bytes to detect a format (its SNIFF_BUFFER_SIZE), so
+//! panduck hands its detector the same head.
+constexpr idx_t LOG_SNIFF_BYTES = 8192;
+
+//! Ask the loaded extension, through a nested Connection on the same database.
+//! A function that is absent from the catalog cannot appear in panduck's macro
+//! SQL -- the whole CASE binds before any arm runs -- so detection lives here.
+//! Never throws: every failure answers NULL, and the caller decides what that means.
+bool AskDuckHunt(ClientContext &context, const std::string &sql, const Value &arg, Value &out) {
+	try {
+		if (!ExtensionHelper::TryAutoLoadExtension(context, "duck_hunt")) {
+			return false;
+		}
+		Connection con(DatabaseInstance::GetDatabase(context));
+		auto stmt = con.Prepare(sql);
+		if (stmt->HasError()) {
+			return false;
+		}
+		vector<Value> args {arg};
+		auto res = stmt->Execute(args);
+		if (res->HasError()) {
+			return false;
+		}
+		auto chunk = res->Fetch();
+		if (!chunk || chunk->size() == 0) {
+			return false;
+		}
+		out = chunk->GetValue(0, 0);
+		return true;
+	} catch (std::exception &) {
+		return false;
+	}
+}
+
+//! The first LOG_SNIFF_BYTES of a file, through DuckDB's FileSystem. False when the
+//! path cannot be opened (a glob, a list, a missing file).
+bool ReadHead(ClientContext &context, const std::string &path, std::string &out) {
+	try {
+		auto &fs = FileSystem::GetFileSystem(context);
+		auto handle = fs.OpenFile(path, FileFlags::FILE_FLAGS_READ);
+		std::string buf(LOG_SNIFF_BYTES, '\0');
+		auto n = handle->Read(&buf[0], LOG_SNIFF_BYTES);
+		buf.resize(n < 0 ? 0 : idx_t(n));
+		out = std::move(buf);
+		return true;
+	} catch (std::exception &) {
+		return false;
+	}
+}
+
+//! duck_hunt_detect_format over the file's head: the canonical format name, "" when
+//! no parser claims it (duck_hunt says 'unknown'), or false when duck_hunt or the file is unavailable.
+bool DetectLogFormat(ClientContext &context, const std::string &path, std::string &format) {
+	std::string head;
+	if (!ReadHead(context, path, head)) {
+		return false;
+	}
+	Value v;
+	if (!AskDuckHunt(context, "SELECT duck_hunt_detect_format($1::VARCHAR)", Value(head), v)) {
+		return false;
+	}
+	// duck_hunt answers 'unknown' when no parser claims the content (measured, duck_hunt
+	// v1.14.0); '' is treated the same, so either spelling means "no match" here.
+	format = v.IsNull() ? std::string() : v.ToString();
+	if (format == "unknown") {
+		format.clear();
+	}
+	return true;
+}
+
+// ------------------------------------------------------------------ scalars
+
+template <class OP>
+void VarcharToVarchar(DataChunk &args, Vector &result, OP op) {
+	UnifiedVectorFormat input;
+	args.data[0].ToUnifiedFormat(input);
+	auto data = UnifiedVectorFormat::GetData<string_t>(input);
+	for (idx_t i = 0; i < args.size(); i++) {
+		auto idx = input.sel->get_index(i);
+		if (!input.validity.RowIsValid(idx)) {
+			result.SetValue(i, Value());
+			continue;
+		}
+		std::string out;
+		if (op(data[idx].GetString(), out)) {
+			result.SetValue(i, Value(out));
+		} else {
+			result.SetValue(i, Value());
+		}
+	}
+}
+
+void FormatFamilyFun(DataChunk &args, ExpressionState &, Vector &result) {
+	VarcharToVarchar(args, result, [](const std::string &fmt, std::string &out) {
+		out = FormatFamilyOf(fmt);
+		return !out.empty();
+	});
+}
+
+void FormatSubFun(DataChunk &args, ExpressionState &, Vector &result) {
+	VarcharToVarchar(args, result, [](const std::string &fmt, std::string &out) {
+		auto colon = fmt.find(':');
+		if (colon == std::string::npos) {
+			return false;
+		}
+		out = fmt.substr(colon + 1);
+		return true;
+	});
+}
+
+void FamilyExtensionFun(DataChunk &args, ExpressionState &, Vector &result) {
+	VarcharToVarchar(args, result, [](const std::string &family, std::string &out) {
+		auto f = FindFamily(StringUtil::Lower(family));
+		if (!f) {
+			return false;
+		}
+		out = f->reader_ext;
+		return true;
+	});
+}
+
+void DetectLogFormatFun(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto &context = panduck::ClientContextOf(state);
+	VarcharToVarchar(args, result,
+	                 [&](const std::string &path, std::string &out) { return DetectLogFormat(context, path, out); });
+}
+
+//! Does duck_hunt accept this format value? Asked of duck_hunt itself:
+//! parse_duck_hunt_log binds the value through duck_hunt's own validation and
+//! raises "Unknown format" for one it does not know -- which read_duck_hunt_log
+//! does NOT do, because there an unknown 2nd argument is read as a path. So this
+//! accepts exactly duck_hunt's set (formats, aliases, groups, comma lists) and
+//! copies none of it. NULL when duck_hunt is unavailable.
+void LogFormatKnownFun(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto &context = panduck::ClientContextOf(state);
+	UnifiedVectorFormat input;
+	args.data[0].ToUnifiedFormat(input);
+	auto data = UnifiedVectorFormat::GetData<string_t>(input);
+	for (idx_t i = 0; i < args.size(); i++) {
+		auto idx = input.sel->get_index(i);
+		if (!input.validity.RowIsValid(idx)) {
+			result.SetValue(i, Value());
+			continue;
+		}
+		auto sub = data[idx].GetString();
+		if (!ExtensionHelper::TryAutoLoadExtension(context, "duck_hunt")) {
+			result.SetValue(i, Value());
+			continue;
+		}
+		Value v;
+		bool ok = AskDuckHunt(context, "SELECT count(*) FROM parse_duck_hunt_log('', $1::VARCHAR)", Value(sub), v);
+		result.SetValue(i, Value::BOOLEAN(ok));
+	}
+}
+
+//! With no format, a strong guess for a file panduck has no reader for. Only a
+//! `.log` that duck_hunt's own detection matches is guessed as 'log'.
+//!
+//! A `.jsonl` transcript guess is NOT built: quackie_stack exposes no detection
+//! function, and panduck adds no harness signal check of its own.
+//!
+//! A guess never raises. A missing extension, an unreadable path or no match all
+//! answer NULL, and dispatch takes today's path.
+void GuessFamilyFun(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto &context = panduck::ClientContextOf(state);
+	VarcharToVarchar(args, result, [&](const std::string &path, std::string &out) {
+		if (ExtOfPath(context, path) != ".log") {
+			return false;
+		}
+		ReaderEntry claimed;
+		if (ReaderRegistry::Get().Lookup(".log", claimed)) {
+			return false; // a registered reader owns .log; the registry wins
+		}
+		std::string format;
+		if (!DetectLogFormat(context, path, format) || format.empty()) {
+			return false;
+		}
+		out = "log";
+		return true;
+	});
+}
+
+// ------------------------------------------------------------------ table fn
+
+struct FamiliesState : public GlobalTableFunctionState {
+	idx_t offset = 0;
+	static unique_ptr<GlobalTableFunctionState> Init(ClientContext &, TableFunctionInitInput &) {
+		return make_uniq<FamiliesState>();
+	}
+};
+
+unique_ptr<FunctionData> FamiliesBind(ClientContext &, TableFunctionBindInput &, vector<LogicalType> &return_types,
+                                      panduck::BindNames &names) {
+	names = {"family", "reader_ext", "function", "sub_param", "source"};
+	return_types = {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR,
+	                LogicalType::VARCHAR};
+	return make_uniq<TableFunctionData>();
+}
+
+void FamiliesScan(ClientContext &, TableFunctionInput &input, DataChunk &output) {
+	auto &state = input.global_state->Cast<FamiliesState>();
+	const idx_t total = sizeof(FAMILIES) / sizeof(FAMILIES[0]);
+	idx_t count = 0;
+	while (state.offset < total && count < STANDARD_VECTOR_SIZE) {
+		auto &f = FAMILIES[state.offset];
+		output.data[0].SetValue(count, Value(f.family));
+		output.data[1].SetValue(count, Value(f.reader_ext));
+		output.data[2].SetValue(count, Value(f.function));
+		output.data[3].SetValue(count, Value(f.sub_param));
+		output.data[4].SetValue(count, Value(SOURCE_BUILTIN));
+		state.offset++;
+		count++;
+	}
+	output.SetCardinalityUnsafe(count);
+}
+
+void RegisterScalar(ExtensionLoader &loader, ScalarFunction fn, const vector<string> &params, const string &text,
+                    const vector<string> &examples) {
+	CreateScalarFunctionInfo info(std::move(fn));
+	info.on_conflict = OnCreateConflict::ALTER_ON_CONFLICT;
+	FunctionDescription desc;
+	desc.parameter_names = params;
+	desc.description = text;
+	desc.examples = examples;
+	desc.categories = {"panduck"};
+	info.descriptions.push_back(desc);
+	loader.RegisterFunction(std::move(info));
+}
+
+} // namespace
+
+std::string FormatFamilyOf(const std::string &format) {
+	auto colon = format.find(':');
+	auto head = StringUtil::Lower(colon == std::string::npos ? format : format.substr(0, colon));
+	if (FindFamily(head)) {
+		return head;
+	}
+	if (colon == std::string::npos) {
+		return std::string(); // a plain format name: not a family
+	}
+	throw InvalidInputException("panduck: unknown format family '%s' in '%s'; the families are %s", head, format,
+	                            FamilyList());
+}
+
+std::string NormalizeFormatValue(const std::string &format) {
+	auto family = FormatFamilyOf(format);
+	auto colon = format.find(':');
+	if (family.empty() || colon == std::string::npos) {
+		return StringUtil::Lower(format);
+	}
+	return family + format.substr(colon);
+}
+
+} // namespace readers
+
+void RegisterReaderFamilies(ExtensionLoader &loader) {
+	using namespace readers;
+
+	TableFunction families("panduck_reader_families", {}, FamiliesScan, FamiliesBind, FamiliesState::Init);
+	CreateTableFunctionInfo info(std::move(families));
+	info.on_conflict = OnCreateConflict::ALTER_ON_CONFLICT;
+	FunctionDescription desc;
+	desc.description = "Return the format families: format := '<family>:<sub>' reads through a sibling extension "
+	                   "(ast: sitting_duck, log: duck_hunt, transcript: quackie_stack).";
+	desc.examples = {"SELECT * FROM panduck_reader_families()"};
+	desc.categories = {"panduck"};
+	info.descriptions.push_back(desc);
+	loader.RegisterFunction(std::move(info));
+
+	ScalarFunction family("panduck_format_family", {LogicalType::VARCHAR}, LogicalType::VARCHAR, FormatFamilyFun);
+	family.SetFallible();
+	RegisterScalar(loader, family, {"format"},
+	               "The family a format value names (ast, log, transcript), or NULL for a plain format. Raises for an "
+	               "unknown family.",
+	               {"panduck_format_family('log:cargo_build')"});
+
+	RegisterScalar(loader,
+	               ScalarFunction("panduck_format_sub", {LogicalType::VARCHAR}, LogicalType::VARCHAR, FormatSubFun),
+	               {"format"}, "The text after the first ':' of a format value, or NULL when there is none.",
+	               {"panduck_format_sub('log:regexp:^ERR')"});
+
+	RegisterScalar(
+	    loader,
+	    ScalarFunction("panduck_family_extension", {LogicalType::VARCHAR}, LogicalType::VARCHAR, FamilyExtensionFun),
+	    {"family"}, "The extension that reads a format family, or NULL.", {"panduck_family_extension('log')"});
+
+	ScalarFunction detect("panduck_detect_log_format", {LogicalType::VARCHAR}, LogicalType::VARCHAR,
+	                      DetectLogFormatFun);
+	RegisterScalar(loader, detect, {"path"},
+	               "duck_hunt's detected log format for a file's first 8 KB: '' when none matches, NULL when duck_hunt "
+	               "or the file is unavailable.",
+	               {"panduck_detect_log_format('build.log')"});
+
+	ScalarFunction known("panduck_log_format_known", {LogicalType::VARCHAR}, LogicalType::BOOLEAN, LogFormatKnownFun);
+	RegisterScalar(loader, known, {"format"},
+	               "Whether duck_hunt accepts a format value, asked of duck_hunt. NULL when duck_hunt is unavailable.",
+	               {"panduck_log_format_known('cargo_build')"});
+
+	ScalarFunction guess("panduck_guess_family", {LogicalType::VARCHAR}, LogicalType::VARCHAR, GuessFamilyFun);
+	RegisterScalar(loader, guess, {"path"},
+	               "With no format: 'log' for a .log file that duck_hunt detects, else NULL. Never raises.",
+	               {"panduck_guess_family('build.log')"});
+}
+
+} // namespace duckdb

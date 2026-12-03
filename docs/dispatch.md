@@ -142,7 +142,7 @@ The rules:
 - No registry format name contains `:`, so no existing format value changes its meaning.
 - An unknown family fails, and the error lists the families.
 - If the extension is not installed, the error names it and gives the install line:
-  `format 'log:cargo_build' needs duck_hunt: INSTALL duck_hunt FROM community`.
+  `format 'log:cargo_build' needs duck_hunt: INSTALL duck_hunt FROM community; LOAD duck_hunt`.
 
 Pass the extension's other parameters with `reader_params`:
 
@@ -166,7 +166,10 @@ family, and a read that sets one fails with an error.
   makes a head binary; other invalid UTF-8 bytes become `?`. `panduck_log_head(path)`
   returns the exact text that the detector gets. A read detects once per file per query.
 - `doc_table(..., format := 'log:...')` returns duck_hunt's event table as it is. A log has
-  one table, so `n` is 1. `doc_tables` lists that one table.
+  one table, so `n` is 1. `doc_tables` lists that one table without reading the file. It
+  applies the same checks as `doc_table` (the policy gate, the installed extension and the
+  sub-format), and fails with the same error. It does not check that the file exists: a
+  missing file is found when `doc_table` reads it.
 - `read_panduck_doc` and `doc_reader` return duck_blocks. There is one `heading` per
   duck_hunt group (group, then scope, then unit), in the order each group first occurs.
   Under each heading there is one `paragraph` per event, which holds the event's message.

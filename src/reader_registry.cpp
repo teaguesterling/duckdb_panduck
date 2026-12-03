@@ -1827,9 +1827,13 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
     //
     // A BARE 'log' DETECTS FIRST and refuses on no match: duck_hunt alone skips an
     // undetected file and returns 0 rows, which reads as "a clean log".
+    //
+    // THE GATE, THE EXTENSION AND THE SUB CHECK ARE THEIR OWN MACRO, panduck_family_check
+    // (true, or an error), because doc_tables lists a log without reading it and must
+    // refuse exactly as doc_table does. The check reads no file.
     {DEFAULT_SCHEMA,
-     "panduck_family_read_sql",
-     {"src", "fmt", "fam", "reader_params", "events", nullptr},
+     "panduck_family_check",
+     {"src", "fmt", "fam", nullptr},
      {{nullptr, nullptr}},
      R"SQL(CASE
     WHEN NOT panduck_reader_enabled(fam)
@@ -1839,6 +1843,22 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
         THEN error('panduck: format ''' || panduck_family_label(fmt, fam) || ''' needs ' ||
                    panduck_family_extension(fam) || ': INSTALL ' || panduck_family_extension(fam) ||
                    ' FROM community; LOAD ' || panduck_family_extension(fam))
+    WHEN fam = 'log' AND panduck_format_sub(fmt) IS NOT NULL
+         AND NOT (starts_with(lower(panduck_format_sub(fmt)), 'regexp:')
+                  OR starts_with(lower(panduck_format_sub(fmt)), 'config:'))
+         AND NOT coalesce(panduck_log_format_known(src, fmt), false)
+        THEN error('panduck: duck_hunt has no log format ''' || panduck_format_sub(fmt) ||
+                   ''' (see duck_hunt_formats())')
+    ELSE true
+END)SQL"},
+
+    {DEFAULT_SCHEMA,
+     "panduck_family_read_sql",
+     {"src", "fmt", "fam", "reader_params", "events", nullptr},
+     {{nullptr, nullptr}},
+     R"SQL(CASE
+    WHEN NOT panduck_family_check(src, fmt, fam)
+        THEN NULL
     WHEN fam = 'ast'
         THEN 'SELECT ' || panduck_block_cols() || ' FROM (SELECT block AS b FROM ast_to_blocks(' ||
              panduck_quote(src) ||
@@ -1849,12 +1869,6 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
         THEN 'SELECT kind, element_type, content, level, encoding, attributes, element_order FROM read_session(' ||
              panduck_quote(src) || ', runtime := ' || panduck_quote(coalesce(panduck_format_sub(fmt), 'auto')) ||
              ', filename := false' || panduck_render_params(reader_params) || ')'
-    WHEN fam = 'log' AND panduck_format_sub(fmt) IS NOT NULL
-         AND NOT (starts_with(lower(panduck_format_sub(fmt)), 'regexp:')
-                  OR starts_with(lower(panduck_format_sub(fmt)), 'config:'))
-         AND NOT coalesce(panduck_log_format_known(src, fmt), false)
-        THEN error('panduck: duck_hunt has no log format ''' || panduck_format_sub(fmt) ||
-                   ''' (see duck_hunt_formats())')
     WHEN fam = 'log' AND panduck_format_sub(fmt) IS NULL AND coalesce(panduck_detect_log_format(src, fmt), '') = ''
         THEN error('panduck: no log format matched ' || src ||
                    '; name one with format := ''log:<format>'' (see duck_hunt_formats())')

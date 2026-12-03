@@ -86,9 +86,11 @@ unique_ptr<TableRef> DocTablesBindReplace(ClientContext &context, TableFunctionB
 	auto format = DocFormat(input);
 	auto embedded = DocEmbedded(input);
 	vector<FoundTable> tables;
-	if (readers::FormatFamilyOf(format) == "log") {
-		// A log IS one table: duck_hunt's event table. Listed without reading it; doc_table
-		// reads it, through the same checks as a document read.
+	bool is_log = readers::FormatFamilyOf(format) == "log";
+	if (is_log) {
+		// A log IS one table: duck_hunt's event table. Listed without reading it (so a
+		// missing file is not found here), but through doc_table's checks: the gate, the
+		// extension and the sub. The listing SQL below applies them.
 		FoundTable t;
 		t.n = 1;
 		t.kind = "log";
@@ -103,7 +105,12 @@ unique_ptr<TableRef> DocTablesBindReplace(ClientContext &context, TableFunctionB
 		        (format != "auto" ? ", format := " + SQLString::ToString(format) : string()) +
 		        (embedded.ref_arg.empty() ? string() : ", embedded := " + embedded.ref_arg) + ")";
 	}
-	return SelectRef(context, TablesListingSql(tables, true));
+	auto listing = TablesListingSql(tables, true);
+	if (is_log) {
+		listing = "SELECT * FROM (" + listing + ") WHERE panduck_family_check(" + SQLString::ToString(path) + ", " +
+		          SQLString::ToString(format) + ", 'log')";
+	}
+	return SelectRef(context, listing);
 }
 
 //! doc_table's table: by 1-based n, or the first table (in n order) whose id matches.

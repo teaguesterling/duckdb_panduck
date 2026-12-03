@@ -328,3 +328,42 @@ query I
 SELECT panduck_log_head('test/fixtures/pic.png') IS NULL;
 ----
 true
+
+# ---------------------------------------------------------------------------
+# doc_tables LISTS A LOG THROUGH THE SAME CHECKS AS doc_table. A log has one
+# table, so doc_tables lists it without reading the file; but a disabled 'log'
+# or a sub duck_hunt does not know refuses here exactly as doc_table refuses,
+# rather than listing a row that doc_table then rejects.
+statement ok
+SET panduck_disabled_readers = 'log';
+
+statement error
+SELECT * FROM doc_tables('test/fixtures/build_errors.log', format := 'log:cargo_build');
+----
+reader for format 'log' is disabled
+
+statement error
+SELECT * FROM doc_tables('test/fixtures/build_errors.log', format := 'log');
+----
+reader for format 'log' is disabled
+
+statement ok
+RESET panduck_disabled_readers;
+
+# The same missing-extension error as doc_table: the sub check needs duck_hunt.
+statement ok
+SET autoinstall_known_extensions = false;
+
+statement ok
+SET extension_directory = '{TEST_DIR}/no_extensions_here';
+
+statement error
+SELECT * FROM doc_tables('test/fixtures/build_errors.log', format := 'log:cargo_build');
+----
+format 'log:cargo_build' needs duck_hunt: INSTALL duck_hunt FROM community
+
+statement ok
+RESET extension_directory;
+
+statement ok
+RESET autoinstall_known_extensions;

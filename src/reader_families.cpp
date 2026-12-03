@@ -199,8 +199,7 @@ bool AskDetector(ClientContext &context, const std::string &head, std::string &f
 //! THE GUESS (no format) must stay cheap, so it cuts each line. When the cut shortened
 //! a line, it does not guess ("" without asking duck_hunt). Otherwise the cut head is
 //! the raw head, and the answer is the one bare 'log' gets.
-bool DetectLogFormatUncached(ClientContext &context, const std::string &path, bool raw_head,
-                             std::string &format) {
+bool DetectLogFormatUncached(ClientContext &context, const std::string &path, bool raw_head, std::string &format) {
 	std::string raw, head;
 	bool shortened = false;
 	if (!ReadHead(context, path, raw) || !PrepareLogHead(raw, head, !raw_head, &shortened)) {
@@ -505,8 +504,8 @@ void RegisterReaderFamilies(ExtensionLoader &loader) {
 	               "else the answer is ''.",
 	               {"panduck_detect_log_format('build.log', 'log')"});
 
-	ScalarFunction known("panduck_log_format_known", {LogicalType::VARCHAR, LogicalType::VARCHAR},
-	                     LogicalType::BOOLEAN, LogFormatKnownFun);
+	ScalarFunction known("panduck_log_format_known", {LogicalType::VARCHAR, LogicalType::VARCHAR}, LogicalType::BOOLEAN,
+	                     LogFormatKnownFun);
 	known.SetFallible();
 	RegisterScalar(loader, known, {"path", "format"},
 	               "Whether duck_hunt accepts the sub-format of a 'log:<sub>' value, asked of duck_hunt. NULL when the "
@@ -515,11 +514,12 @@ void RegisterReaderFamilies(ExtensionLoader &loader) {
 
 	ScalarFunction head("panduck_log_head", {LogicalType::VARCHAR}, LogicalType::VARCHAR, LogHeadFun);
 	head.SetFallible();
-	RegisterScalar(loader, head, {"path"},
-	               "The text a guess (no format) gives duck_hunt's format detector for a file: the first 8 KB, each line cut to "
-	               "512 bytes, invalid UTF-8 bytes replaced by '?'. NULL for a binary file (one holding a NUL byte) "
-	               "or one that cannot be read.",
-	               {"panduck_log_head('build.log')"});
+	RegisterScalar(
+	    loader, head, {"path"},
+	    "The text a guess (no format) gives duck_hunt's format detector for a file: the first 8 KB, each line cut to "
+	    "512 bytes, invalid UTF-8 bytes replaced by '?'. NULL for a binary file (one holding a NUL byte) "
+	    "or one that cannot be read.",
+	    {"panduck_log_head('build.log')"});
 
 	ScalarFunction guess("panduck_guess_family", {LogicalType::VARCHAR}, LogicalType::VARCHAR, GuessFamilyFun);
 	guess.SetFallible();

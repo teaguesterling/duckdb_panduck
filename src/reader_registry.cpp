@@ -3800,11 +3800,10 @@ void RegisterReaderRegistry(ExtensionLoader &loader) {
 	                      {"SELECT * FROM panduck_register_doc_reader('custom', 'read_custom', "
 	                       "['.custom'])"});
 
-	for (auto *tm :
-	     {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO, &READ_PDF_BLOCKS_IMPL_MACRO,
-	      &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO, &DOC_SEARCH_SECTIONS_MACRO,
-	      &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO, &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO,
-	      &LOG_BLOCKS_MACRO, &LOG_EVENTS_MACRO}) {
+	for (auto *tm : {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO,
+	                 &READ_PDF_BLOCKS_IMPL_MACRO, &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO,
+	                 &DOC_SEARCH_SECTIONS_MACRO, &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO,
+	                 &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO, &LOG_BLOCKS_MACRO, &LOG_EVENTS_MACRO}) {
 		auto info = DefaultTableFunctionGenerator::CreateTableMacroInfo(*tm);
 		loader.RegisterFunction(*info);
 	}

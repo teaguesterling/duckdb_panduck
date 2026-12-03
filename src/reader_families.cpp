@@ -6,6 +6,7 @@
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/function/scalar_function.hpp"
 #include "duckdb/function/table_function.hpp"
+#include "duckdb/main/client_context_state.hpp"
 #include "duckdb/main/connection.hpp"
 #include "duckdb/main/database.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
@@ -96,22 +97,43 @@ bool ReadHead(ClientContext &context, const std::string &path, std::string &out)
 	}
 }
 
-//! duck_hunt_detect_format over the file's head: the canonical format name, "" when
-//! no parser claims it (duck_hunt says 'unknown'), or false when duck_hunt or the file is unavailable.
-bool DetectLogFormat(ClientContext &context, const std::string &path, std::string &format) {
-	std::string head;
-	if (!ReadHead(context, path, head)) {
+//! The head of `path` as the detector gets it: valid UTF-8, or false when the file cannot be
+//! read or is binary.
+bool ReadLogHead(ClientContext &context, const std::string &path, std::string &out) {
+	if (!ReadHead(context, path, out)) {
 		return false;
 	}
 	// The head is cut at a byte count, so it may end inside a UTF-8 sequence: trim up to
 	// three bytes. A head that is still not UTF-8 is a binary file, which no log is.
-	for (int trim = 0; trim < 4 && !Utf8Proc::IsValid(head.c_str(), head.size()); trim++) {
-		if (head.empty()) {
+	for (int trim = 0; trim < 4 && !Utf8Proc::IsValid(out.c_str(), out.size()); trim++) {
+		if (out.empty()) {
 			break;
 		}
-		head.pop_back();
+		out.pop_back();
 	}
-	if (!Utf8Proc::IsValid(head.c_str(), head.size())) {
+	return Utf8Proc::IsValid(out.c_str(), out.size());
+}
+
+//! One detection per path per query. Dispatch SQL names the detector in several places
+//! (the guess, the sub, the no-match check), and each ran it again: a format-less read of
+//! one .log opened the file 38 times. The answer lives until the query ends, so a file
+//! changed between two queries is read again.
+struct LogDetectCache : public ClientContextState {
+	struct Answer {
+		bool ok;
+		std::string format;
+	};
+	mutex lock;
+	unordered_map<std::string, Answer> answers;
+	void QueryEnd() override {
+		lock_guard<mutex> l(lock);
+		answers.clear();
+	}
+};
+
+bool DetectLogFormatUncached(ClientContext &context, const std::string &path, std::string &format) {
+	std::string head;
+	if (!ReadLogHead(context, path, head)) {
 		return false;
 	}
 	Value v;
@@ -125,6 +147,26 @@ bool DetectLogFormat(ClientContext &context, const std::string &path, std::strin
 		format.clear();
 	}
 	return true;
+}
+
+//! duck_hunt_detect_format over the file's head: the canonical format name, "" when
+//! no parser claims it (duck_hunt says 'unknown'), or false when duck_hunt or the file is unavailable.
+bool DetectLogFormat(ClientContext &context, const std::string &path, std::string &format) {
+	auto cache = context.registered_state->GetOrCreate<LogDetectCache>("panduck_log_detect");
+	{
+		lock_guard<mutex> l(cache->lock);
+		auto hit = cache->answers.find(path);
+		if (hit != cache->answers.end()) {
+			format = hit->second.format;
+			return hit->second.ok;
+		}
+	}
+	LogDetectCache::Answer answer;
+	answer.ok = DetectLogFormatUncached(context, path, answer.format);
+	lock_guard<mutex> l(cache->lock);
+	cache->answers[path] = answer;
+	format = answer.format;
+	return answer.ok;
 }
 
 // ------------------------------------------------------------------ scalars

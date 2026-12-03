@@ -161,6 +161,7 @@ family, and a read that sets one fails with an error.
   with `regexp:` or `config:` go to duck_hunt unchanged.
 - Bare `log` runs `duck_hunt_detect_format` on the first 8 KB of the file. If no format
   matches, the read fails. duck_hunt alone returns 0 rows, which looks like a clean log.
+- A read detects once per file per query.
 - `doc_table(..., format := 'log:...')` returns duck_hunt's event table as it is. A log has
   one table, so `n` is 1. `doc_tables` lists that one table.
 - `read_panduck_doc` and `doc_reader` return duck_blocks. There is one `heading` per

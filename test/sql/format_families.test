@@ -297,3 +297,19 @@ query I
 SELECT panduck_log_format_known('test/fixtures/constructs.odt', 'ast:rust') IS NULL;
 ----
 true
+
+# ---------------------------------------------------------------------------
+# THE DETECTOR'S INPUT. With no format, every .log read asks duck_hunt's detector
+# about the file's head. That detector's time grows faster than linearly in the
+# length of one line (measured: a 7,800-character line took seconds), so a .log
+# holding minified JSON or a stack dump on one line made a format-less read hang.
+# panduck_log_head is the exact text the detector gets: at most 8 KB, each line
+# cut to 512 characters. A log line that duck_hunt matches starts with its
+# signal (a timestamp, 'error[E...]', 'FAILED'), so the cut keeps the signal.
+query III
+SELECT strlen(h) <= 8192,
+       list_max(list_transform(string_split(h, chr(10)), lambda l: length(l))) <= 512,
+       contains(h, 'error[E0425]: cannot find value')
+FROM (SELECT panduck_log_head('test/fixtures/long_line.log') AS h);
+----
+true	true	true

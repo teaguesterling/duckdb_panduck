@@ -162,9 +162,9 @@ family, and a read that sets one fails with an error.
 - Bare `log` runs `duck_hunt_detect_format` on the first 8 KB of the file. If no format
   matches, the read fails. duck_hunt alone returns 0 rows, which looks like a clean log.
 - Before detection, panduck cuts each line of the head to 512 bytes, because the
-  detector's time grows faster than linearly with the length of one line. Invalid UTF-8
-  bytes become `?`. `panduck_log_head(path)` returns the exact text that the detector
-  gets. A read detects once per file per query.
+  detector's time grows faster than linearly with the length of one line. Only a NUL byte
+  makes a head binary; other invalid UTF-8 bytes become `?`. `panduck_log_head(path)`
+  returns the exact text that the detector gets. A read detects once per file per query.
 - `doc_table(..., format := 'log:...')` returns duck_hunt's event table as it is. A log has
   one table, so `n` is 1. `doc_tables` lists that one table.
 - `read_panduck_doc` and `doc_reader` return duck_blocks. There is one `heading` per

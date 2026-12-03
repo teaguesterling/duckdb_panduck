@@ -104,9 +104,14 @@ bool ReadHead(ClientContext &context, const std::string &path, std::string &out)
 //! keeps a whole line of any of its formats' samples while bounding each line's cost.
 constexpr idx_t LOG_SNIFF_LINE_BYTES = 512;
 
-//! The text the detector gets from a raw head. Each line is cut to LOG_SNIFF_LINE_BYTES,
-//! then every invalid UTF-8 byte (a sequence cut by the byte limits) becomes '?'.
+//! The text the detector gets from a raw head, or false for a binary head. Only a NUL
+//! byte makes a head binary: a build log with one Latin-1 byte is still a log. Each line
+//! is cut to LOG_SNIFF_LINE_BYTES, then every invalid UTF-8 byte (a Latin-1 byte, or a
+//! sequence cut by the byte limits) becomes '?'.
 bool PrepareLogHead(const std::string &raw, std::string &out) {
+	if (raw.find('\0') != std::string::npos) {
+		return false;
+	}
 	out.clear();
 	out.reserve(raw.size());
 	idx_t line_bytes = 0;
@@ -326,7 +331,7 @@ void GuessFamilyFun(DataChunk &args, ExpressionState &state, Vector &result) {
 }
 
 //! The text duck_hunt's detector gets for a file: its first 8 KB, each line cut to 512
-//! bytes, invalid UTF-8 replaced. NULL for a file that cannot be read.
+//! bytes, invalid UTF-8 replaced. NULL for a binary (NUL-holding) or unreadable file.
 void LogHeadFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &context = panduck::ClientContextOf(state);
 	VarcharToVarchar(args, result,
@@ -457,7 +462,8 @@ void RegisterReaderFamilies(ExtensionLoader &loader) {
 	head.SetFallible();
 	RegisterScalar(loader, head, {"path"},
 	               "The text panduck gives duck_hunt's format detector for a file: the first 8 KB, each line cut to "
-	               "512 bytes, invalid UTF-8 bytes replaced by '?'. NULL for a file that cannot be read.",
+	               "512 bytes, invalid UTF-8 bytes replaced by '?'. NULL for a binary file (one holding a NUL byte) "
+	               "or one that cannot be read.",
 	               {"panduck_log_head('build.log')"});
 
 	ScalarFunction guess("panduck_guess_family", {LogicalType::VARCHAR}, LogicalType::VARCHAR, GuessFamilyFun);

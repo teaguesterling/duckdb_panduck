@@ -313,3 +313,18 @@ SELECT strlen(h) <= 8192,
 FROM (SELECT panduck_log_head('test/fixtures/long_line.log') AS h);
 ----
 true	true	true
+
+# INVALID UTF-8 IS NOT BINARY. A build log with one Latin-1 byte is still a log:
+# duck_hunt reads it when the format is named. Only a NUL byte makes a head
+# binary; other invalid bytes are replaced before detection.
+query II
+SELECT h IS NOT NULL, contains(coalesce(h, ''), 'error[E0425]: cannot find value')
+FROM (SELECT panduck_log_head('test/fixtures/bad_utf8.log') AS h);
+----
+true	true
+
+# A real binary file (a PNG holds NUL bytes) has no head to detect.
+query I
+SELECT panduck_log_head('test/fixtures/pic.png') IS NULL;
+----
+true

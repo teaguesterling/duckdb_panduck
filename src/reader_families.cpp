@@ -10,6 +10,7 @@
 #include "duckdb/main/database.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "duckdb/main/extension_helper.hpp"
+#include "utf8proc_wrapper.hpp"
 #include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
 #include "duckdb/parser/parsed_data/create_table_function_info.hpp"
 
@@ -102,6 +103,17 @@ bool DetectLogFormat(ClientContext &context, const std::string &path, std::strin
 	if (!ReadHead(context, path, head)) {
 		return false;
 	}
+	// The head is cut at a byte count, so it may end inside a UTF-8 sequence: trim up to
+	// three bytes. A head that is still not UTF-8 is a binary file, which no log is.
+	for (int trim = 0; trim < 4 && !Utf8Proc::IsValid(head.c_str(), head.size()); trim++) {
+		if (head.empty()) {
+			break;
+		}
+		head.pop_back();
+	}
+	if (!Utf8Proc::IsValid(head.c_str(), head.size())) {
+		return false;
+	}
 	Value v;
 	if (!AskDuckHunt(context, "SELECT duck_hunt_detect_format($1::VARCHAR)", Value(head), v)) {
 		return false;
@@ -166,10 +178,47 @@ void FamilyExtensionFun(DataChunk &args, ExpressionState &, Vector &result) {
 	});
 }
 
+//! Whether a read of `path` as `format` is a LOG read: the log family named, or format
+//! 'auto' on a .log file. Dispatch SQL evaluates every arm of its CASE, taken or not
+//! (measured: the detector ran for an .odt read), so the log helpers must answer NULL
+//! at once for every other read -- no file opened, no extension loaded.
+bool IsLogRead(ClientContext &context, const std::string &path, const std::string &format) {
+	try {
+		if (format == "auto") {
+			return ExtOfPath(context, path) == ".log";
+		}
+		return FormatFamilyOf(format) == "log";
+	} catch (std::exception &) {
+		return false;
+	}
+}
+
+template <class OP>
+void TwoVarchar(DataChunk &args, Vector &result, const LogicalType &type, OP op) {
+	UnifiedVectorFormat a, b;
+	args.data[0].ToUnifiedFormat(a);
+	args.data[1].ToUnifiedFormat(b);
+	auto ad = UnifiedVectorFormat::GetData<string_t>(a);
+	auto bd = UnifiedVectorFormat::GetData<string_t>(b);
+	for (idx_t i = 0; i < args.size(); i++) {
+		auto ai = a.sel->get_index(i), bi = b.sel->get_index(i);
+		if (!a.validity.RowIsValid(ai) || !b.validity.RowIsValid(bi)) {
+			result.SetValue(i, Value(type));
+			continue;
+		}
+		result.SetValue(i, op(ad[ai].GetString(), bd[bi].GetString()));
+	}
+}
+
 void DetectLogFormatFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &context = panduck::ClientContextOf(state);
-	VarcharToVarchar(args, result,
-	                 [&](const std::string &path, std::string &out) { return DetectLogFormat(context, path, out); });
+	TwoVarchar(args, result, LogicalType::VARCHAR, [&](const std::string &path, const std::string &format) {
+		std::string out;
+		if (!IsLogRead(context, path, format) || !DetectLogFormat(context, path, out)) {
+			return Value(LogicalType::VARCHAR);
+		}
+		return Value(out);
+	});
 }
 
 //! Does duck_hunt accept this format value? Asked of duck_hunt itself:
@@ -180,24 +229,15 @@ void DetectLogFormatFun(DataChunk &args, ExpressionState &state, Vector &result)
 //! copies none of it. NULL when duck_hunt is unavailable.
 void LogFormatKnownFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &context = panduck::ClientContextOf(state);
-	UnifiedVectorFormat input;
-	args.data[0].ToUnifiedFormat(input);
-	auto data = UnifiedVectorFormat::GetData<string_t>(input);
-	for (idx_t i = 0; i < args.size(); i++) {
-		auto idx = input.sel->get_index(i);
-		if (!input.validity.RowIsValid(idx)) {
-			result.SetValue(i, Value());
-			continue;
-		}
-		auto sub = data[idx].GetString();
-		if (!ExtensionHelper::TryAutoLoadExtension(context, "duck_hunt")) {
-			result.SetValue(i, Value());
-			continue;
+	TwoVarchar(args, result, LogicalType::BOOLEAN, [&](const std::string &path, const std::string &format) {
+		if (!IsLogRead(context, path, format) || format.find(':') == std::string::npos) {
+			return Value(LogicalType::BOOLEAN);
 		}
 		Value v;
-		bool ok = AskDuckHunt(context, "SELECT count(*) FROM parse_duck_hunt_log('', $1::VARCHAR)", Value(sub), v);
-		result.SetValue(i, Value::BOOLEAN(ok));
-	}
+		bool ok = AskDuckHunt(context, "SELECT count(*) FROM parse_duck_hunt_log('', $1::VARCHAR)",
+		                      Value(format.substr(format.find(':') + 1)), v);
+		return Value::BOOLEAN(ok);
+	});
 }
 
 //! With no format, a strong guess for a file panduck has no reader for. Only a
@@ -211,7 +251,7 @@ void LogFormatKnownFun(DataChunk &args, ExpressionState &state, Vector &result) 
 void GuessFamilyFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &context = panduck::ClientContextOf(state);
 	VarcharToVarchar(args, result, [&](const std::string &path, std::string &out) {
-		if (ExtOfPath(context, path) != ".log") {
+		if (!IsLogRead(context, path, "auto")) {
 			return false;
 		}
 		ReaderEntry claimed;
@@ -331,19 +371,24 @@ void RegisterReaderFamilies(ExtensionLoader &loader) {
 	    ScalarFunction("panduck_family_extension", {LogicalType::VARCHAR}, LogicalType::VARCHAR, FamilyExtensionFun),
 	    {"family"}, "The extension that reads a format family, or NULL.", {"panduck_family_extension('log')"});
 
-	ScalarFunction detect("panduck_detect_log_format", {LogicalType::VARCHAR}, LogicalType::VARCHAR,
-	                      DetectLogFormatFun);
-	RegisterScalar(loader, detect, {"path"},
+	ScalarFunction detect("panduck_detect_log_format", {LogicalType::VARCHAR, LogicalType::VARCHAR},
+	                      LogicalType::VARCHAR, DetectLogFormatFun);
+	detect.SetFallible();
+	RegisterScalar(loader, detect, {"path", "format"},
 	               "duck_hunt's detected log format for a file's first 8 KB: '' when none matches, NULL when duck_hunt "
-	               "or the file is unavailable.",
-	               {"panduck_detect_log_format('build.log')"});
+	               "or the file is unavailable, or when the read is not a log read.",
+	               {"panduck_detect_log_format('build.log', 'log')"});
 
-	ScalarFunction known("panduck_log_format_known", {LogicalType::VARCHAR}, LogicalType::BOOLEAN, LogFormatKnownFun);
-	RegisterScalar(loader, known, {"format"},
-	               "Whether duck_hunt accepts a format value, asked of duck_hunt. NULL when duck_hunt is unavailable.",
-	               {"panduck_log_format_known('cargo_build')"});
+	ScalarFunction known("panduck_log_format_known", {LogicalType::VARCHAR, LogicalType::VARCHAR},
+	                     LogicalType::BOOLEAN, LogFormatKnownFun);
+	known.SetFallible();
+	RegisterScalar(loader, known, {"path", "format"},
+	               "Whether duck_hunt accepts the sub-format of a 'log:<sub>' value, asked of duck_hunt. NULL when the "
+	               "value is not 'log:<sub>'.",
+	               {"panduck_log_format_known('build.log', 'log:cargo_build')"});
 
 	ScalarFunction guess("panduck_guess_family", {LogicalType::VARCHAR}, LogicalType::VARCHAR, GuessFamilyFun);
+	guess.SetFallible();
 	RegisterScalar(loader, guess, {"path"},
 	               "With no format: 'log' for a .log file that duck_hunt detects, else NULL. Never raises.",
 	               {"panduck_guess_family('build.log')"});

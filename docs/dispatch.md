@@ -188,8 +188,9 @@ panduck does not check for a harness itself.
 ### Policy
 
 The policy name of a family is the family: `SET panduck_disabled_readers = 'log'` closes
-`log` and `log:*`. `ast` and `code` are one reader, so policy checks both names for an
-`ast` read. When `log` is closed, the `.log` guess is off.
+`log` and `log:*`. `ast` and `code` are one reader under two names, and policy treats
+them as one name. A denylist that names either closes both. An allowlist that names
+either admits both. When `log` is closed, the `.log` guess is off.
 
 `panduck_reader_families()` shows the family table, with the columns `family`,
 `reader_ext`, `function`, `sub_param` and `source`. The three rows are built in. It is a

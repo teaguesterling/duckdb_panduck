@@ -284,15 +284,28 @@ bool ReaderFormatEnabled(ClientContext &context, const std::string &format) {
 	for (auto &c : lower) {
 		c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	}
-	auto enabled = PolicySetting(context, SETTING_ENABLED_READERS);
-	if (enabled != "*" && !enabled.empty()) {
-		auto allow = SplitPolicyList(enabled);
-		if (std::find(allow.begin(), allow.end(), lower) == allow.end()) {
-			return false;
-		}
+	// 'code' AND 'ast' ARE ONE READER under two names: the sitting_duck fallback, and the
+	// ast format family (format := 'ast' or 'ast:<lang>'). Policy treats them as one name
+	// in BOTH directions -- an allowlist naming either admits both, a denylist naming
+	// either closes both. Gating each name on its own left sitting_duck one spelling away
+	// from an operator who disabled the other.
+	std::vector<std::string> names {lower};
+	if (lower == "code" || lower == "ast") {
+		names = {"code", "ast"};
 	}
-	auto denied = SplitPolicyList(PolicySetting(context, SETTING_DISABLED_READERS));
-	return std::find(denied.begin(), denied.end(), lower) == denied.end();
+	auto listed = [&](const std::vector<std::string> &list) {
+		for (auto &n : names) {
+			if (std::find(list.begin(), list.end(), n) != list.end()) {
+				return true;
+			}
+		}
+		return false;
+	};
+	auto enabled = PolicySetting(context, SETTING_ENABLED_READERS);
+	if (enabled != "*" && !enabled.empty() && !listed(SplitPolicyList(enabled))) {
+		return false;
+	}
+	return !listed(SplitPolicyList(PolicySetting(context, SETTING_DISABLED_READERS)));
 }
 
 //! SQL-visible form, so the dispatch macro can refuse BEFORE the code fallback
@@ -1793,7 +1806,7 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      "panduck_log_sub",
      {"src", "fmt", nullptr},
      {{nullptr, nullptr}},
-     "coalesce(panduck_format_sub(fmt), panduck_detect_log_format(src))"},
+     "coalesce(panduck_format_sub(fmt), panduck_detect_log_format(src, fmt))"},
 
     {DEFAULT_SCHEMA,
      "panduck_log_read_sql",
@@ -1805,9 +1818,8 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
     // The SQL that reads `src` through family `fam`. `events` asks for duck_hunt's
     // event table as it is (doc_table); otherwise every family answers duck_blocks.
     //
-    // 'ast' AND 'code' ARE ONE READER, so policy checks both names. Checking only
-    // 'ast' would leave sitting_duck one spelling away from an operator who
-    // disabled 'code'.
+    // 'ast' AND 'code' ARE ONE READER; ReaderFormatEnabled treats them as one
+    // policy name, so this gate needs no second check.
     //
     // A LOG SUB IS VALIDATED FIRST, because read_duck_hunt_log reads an unknown
     // 2nd argument as a path, not as an error. panduck_log_format_known asks
@@ -1820,7 +1832,7 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      {"src", "fmt", "fam", "reader_params", "events", nullptr},
      {{nullptr, nullptr}},
      R"SQL(CASE
-    WHEN NOT panduck_reader_enabled(fam) OR (fam = 'ast' AND NOT panduck_reader_enabled('code'))
+    WHEN NOT panduck_reader_enabled(fam)
         THEN error('panduck: reader for format ''' || fam ||
                    ''' is disabled (see panduck_enabled_readers and panduck_disabled_readers)')
     WHEN NOT coalesce(panduck_ensure_extension(panduck_family_extension(fam)), false)
@@ -1840,10 +1852,10 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
     WHEN fam = 'log' AND panduck_format_sub(fmt) IS NOT NULL
          AND NOT (starts_with(lower(panduck_format_sub(fmt)), 'regexp:')
                   OR starts_with(lower(panduck_format_sub(fmt)), 'config:'))
-         AND NOT coalesce(panduck_log_format_known(panduck_format_sub(fmt)), false)
+         AND NOT coalesce(panduck_log_format_known(src, fmt), false)
         THEN error('panduck: duck_hunt has no log format ''' || panduck_format_sub(fmt) ||
                    ''' (see duck_hunt_formats())')
-    WHEN fam = 'log' AND panduck_format_sub(fmt) IS NULL AND coalesce(panduck_detect_log_format(src), '') = ''
+    WHEN fam = 'log' AND panduck_format_sub(fmt) IS NULL AND coalesce(panduck_detect_log_format(src, fmt), '') = ''
         THEN error('panduck: no log format matched ' || src ||
                    '; name one with format := ''log:<format>'' (see duck_hunt_formats())')
     WHEN fam = 'log' AND events

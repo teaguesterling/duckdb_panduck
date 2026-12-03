@@ -141,6 +141,46 @@ SELECT * FROM read_panduck_doc('test/fixtures/build_errors.log', format := 'ast'
 ----
 reader for format 'ast' is disabled
 
+# And the other direction: disabling 'ast' closes the 'code' spelling and the auto
+# fallback to sitting_duck too.
+statement error
+SELECT * FROM read_panduck_doc('test/fixtures/build_errors.log', format := 'code');
+----
+reader for format 'code' is disabled
+
+statement error
+SELECT * FROM read_panduck_doc('test/fixtures/make_wrappers.py');
+----
+reader for format 'code' is disabled
+
+query II
+SELECT panduck_reader_enabled('code'), panduck_reader_enabled('ast');
+----
+false	false
+
+# An allowlist that names either spelling admits both.
+statement ok
+RESET panduck_disabled_readers;
+
+statement ok
+SET panduck_enabled_readers = 'ast';
+
+query II
+SELECT panduck_reader_enabled('code'), panduck_reader_enabled('ast');
+----
+true	true
+
+statement ok
+SET panduck_enabled_readers = 'code';
+
+query II
+SELECT panduck_reader_enabled('code'), panduck_reader_enabled('ast');
+----
+true	true
+
+statement ok
+RESET panduck_enabled_readers;
+
 # An allowlist that names the family lets it through the gate (it then fails for the
 # missing extension, below, which proves it passed the gate).
 statement ok
@@ -230,3 +270,30 @@ statement error
 SELECT * FROM read_panduck_doc('test/fixtures/build_errors.log', format := 'log:cargo_build', reader_params := NULL);
 ----
 cannot use NULL as argument for "reader_params"
+
+# ---------------------------------------------------------------------------
+# A BINARY FILE HEAD. Dispatch SQL evaluates the arms of its CASE whether they are
+# taken or not, so the log detector runs during every read. The first version read
+# 8 KB of any file and threw on a binary head ("Invalid unicode ... in value
+# construction"), which broke every .odt, .docx and .epub read. The log helpers now
+# answer NULL at once unless the read is a log read, and never raise.
+query I
+SELECT panduck_detect_log_format('test/fixtures/constructs.odt', 'odt') IS NULL;
+----
+true
+
+query I
+SELECT count(*) > 0 FROM read_panduck_doc('test/fixtures/constructs.odt');
+----
+true
+
+# A log read of a binary file answers "no match" or NULL, and does not raise.
+query I
+SELECT coalesce(panduck_detect_log_format('test/fixtures/pic.png', 'log'), '') = '';
+----
+true
+
+query I
+SELECT panduck_log_format_known('test/fixtures/constructs.odt', 'ast:rust') IS NULL;
+----
+true

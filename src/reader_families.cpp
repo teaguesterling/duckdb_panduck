@@ -217,7 +217,7 @@ bool DetectLogFormatUncached(ClientContext &context, const std::string &path, bo
 //! duck_hunt or the file is unavailable. `raw_head` picks bare 'log' over the guess (see
 //! DetectLogFormatUncached); the answer is kept per path and per head kind.
 bool DetectLogFormat(ClientContext &context, const std::string &path, bool raw_head, std::string &format) {
-	auto cache = context.registered_state->GetOrCreate<LogDetectCache>("panduck_log_detect");
+	auto cache = panduck::RegisteredStateOf(context).GetOrCreate<LogDetectCache>("panduck_log_detect");
 	auto key = (raw_head ? "raw:" : "cut:") + path;
 	{
 		lock_guard<mutex> l(cache->lock);

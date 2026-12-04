@@ -275,5 +275,34 @@ ClientContext &ClientContextOf(STATE &state) {
 	return ClientContextOfCompat(state, 0);
 }
 
+//! The RegisteredStateManager of a ClientContext, across the v2.0 / DuckDB main
+//! boundary.
+//!
+//! v2.0 holds it in the public member `ClientContext::registered_state`. DuckDB
+//! main (read at duckdb/duckdb 68f07121dea, 2026-12-04) moved it into the
+//! client's `Context`, so it is `context.GetContext().GetRegisteredState()`
+//! there, and the member is gone.
+//!
+//! Same probe as SetNullHandling above: the `int` overload exists only where
+//! `ClientContext::GetContext()` returns something with `GetRegisteredState()`.
+//!
+//! THE GREP THAT FINDS AN UNCONVERTED LINE: `grep -rn 'registered_state' src/`.
+//! It should find nothing outside this block.
+template <typename CLIENT>
+auto RegisteredStateOfCompat(CLIENT &context, int) -> decltype(context.GetContext().GetRegisteredState()) {
+	return context.GetContext().GetRegisteredState();
+}
+
+template <typename CLIENT>
+RegisteredStateManager &RegisteredStateOfCompat(CLIENT &context, long) {
+	return *context.registered_state;
+}
+
+//! Call this rather than `context.registered_state`: `RegisteredStateOf(context)`.
+template <typename CLIENT>
+RegisteredStateManager &RegisteredStateOf(CLIENT &context) {
+	return RegisteredStateOfCompat(context, 0);
+}
+
 } // namespace panduck
 } // namespace duckdb

@@ -195,6 +195,7 @@ set(EXTENSION_SOURCES
     src/dblocks_reader.cpp
     src/pandoc_ast_map.cpp
     src/reader_registry.cpp
+    src/reader_families.cpp
     src/reader_sniff.cpp
     src/rtf_reader.cpp
     src/supported_extensions.cpp

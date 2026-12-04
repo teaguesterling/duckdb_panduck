@@ -85,6 +85,7 @@ enforces it by feeding every fixture's output to a real pandoc.
 |---|---|
 | `panduck_supported_extensions()` | panduck's self-description as a reader |
 | `panduck_reader_registry()` | the derived dispatch table |
+| `panduck_reader_families()` | the format families: `ast:`, `log:`, `transcript:` (see [Dispatch](dispatch.md#format-families)) |
 | `panduck_format_for(path)` | format name, or NULL if unclaimed |
 | `panduck_can_read(path)` | boolean |
 | `panduck_supported_paths()` | every claimed extension |

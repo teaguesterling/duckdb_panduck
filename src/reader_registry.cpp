@@ -284,15 +284,28 @@ bool ReaderFormatEnabled(ClientContext &context, const std::string &format) {
 	for (auto &c : lower) {
 		c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	}
-	auto enabled = PolicySetting(context, SETTING_ENABLED_READERS);
-	if (enabled != "*" && !enabled.empty()) {
-		auto allow = SplitPolicyList(enabled);
-		if (std::find(allow.begin(), allow.end(), lower) == allow.end()) {
-			return false;
-		}
+	// 'code' AND 'ast' ARE ONE READER under two names: the sitting_duck fallback, and the
+	// ast format family (format := 'ast' or 'ast:<lang>'). Policy treats them as one name
+	// in BOTH directions -- an allowlist naming either admits both, a denylist naming
+	// either closes both. Gating each name on its own left sitting_duck one spelling away
+	// from an operator who disabled the other.
+	std::vector<std::string> names {lower};
+	if (lower == "code" || lower == "ast") {
+		names = {"code", "ast"};
 	}
-	auto denied = SplitPolicyList(PolicySetting(context, SETTING_DISABLED_READERS));
-	return std::find(denied.begin(), denied.end(), lower) == denied.end();
+	auto listed = [&](const std::vector<std::string> &list) {
+		for (auto &n : names) {
+			if (std::find(list.begin(), list.end(), n) != list.end()) {
+				return true;
+			}
+		}
+		return false;
+	};
+	auto enabled = PolicySetting(context, SETTING_ENABLED_READERS);
+	if (enabled != "*" && !enabled.empty() && !listed(SplitPolicyList(enabled))) {
+		return false;
+	}
+	return !listed(SplitPolicyList(PolicySetting(context, SETTING_DISABLED_READERS)));
 }
 
 //! SQL-visible form, so the dispatch macro can refuse BEFORE the code fallback
@@ -1768,6 +1781,106 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      {{nullptr, nullptr}},
      "coalesce(nullif(fmt, 'auto'), panduck_format_for(src))"},
 
+    // ---------------------------------------------------------------- families
+    // format := '<family>:<sub>' (reader_families.hpp). The family a read goes
+    // to: the one named, or with format 'auto' a strong guess (a .log that
+    // duck_hunt detects). The guess is skipped when policy closes 'log', so a
+    // disabled family reads the way it read before families existed.
+    {DEFAULT_SCHEMA,
+     "panduck_doc_family",
+     {"src", "fmt", nullptr},
+     {{nullptr, nullptr}},
+     "CASE WHEN fmt = 'auto' "
+     "     THEN CASE WHEN panduck_reader_enabled('log') THEN panduck_guess_family(src) END "
+     "     ELSE panduck_format_family(fmt) END"},
+
+    // What an error calls the format: the value as given, or the guessed family.
+    {DEFAULT_SCHEMA,
+     "panduck_family_label",
+     {"fmt", "fam", nullptr},
+     {{nullptr, nullptr}},
+     "CASE WHEN fmt = 'auto' THEN fam ELSE fmt END"},
+
+    // The duck_hunt format a log read uses: the sub as named, else detected.
+    {DEFAULT_SCHEMA,
+     "panduck_log_sub",
+     {"src", "fmt", nullptr},
+     {{nullptr, nullptr}},
+     "coalesce(panduck_format_sub(fmt), panduck_detect_log_format(src, fmt))"},
+
+    {DEFAULT_SCHEMA,
+     "panduck_log_read_sql",
+     {"src", "fmt", "reader_params", nullptr},
+     {{nullptr, nullptr}},
+     "'SELECT * FROM read_duck_hunt_log(' || panduck_quote(src) || ', ' || "
+     "panduck_quote(panduck_log_sub(src, fmt)) || panduck_render_params(reader_params) || ')'"},
+
+    // The SQL that reads `src` through family `fam`. `events` asks for duck_hunt's
+    // event table as it is (doc_table); otherwise every family answers duck_blocks.
+    //
+    // 'ast' AND 'code' ARE ONE READER; ReaderFormatEnabled treats them as one
+    // policy name, so this gate needs no second check.
+    //
+    // A LOG SUB IS VALIDATED FIRST, because read_duck_hunt_log reads an unknown
+    // 2nd argument as a path, not as an error. panduck_log_format_known asks
+    // duck_hunt's own validation. regexp: and config: values pass unchanged.
+    //
+    // A BARE 'log' DETECTS FIRST and refuses on no match: duck_hunt alone skips an
+    // undetected file and returns 0 rows, which reads as "a clean log".
+    //
+    // THE GATE, THE EXTENSION AND THE SUB CHECK ARE THEIR OWN MACRO, panduck_family_check
+    // (true, or an error), because doc_tables lists a log without reading it and must
+    // refuse exactly as doc_table does. The check reads no file.
+    {DEFAULT_SCHEMA,
+     "panduck_family_check",
+     {"src", "fmt", "fam", nullptr},
+     {{nullptr, nullptr}},
+     R"SQL(CASE
+    WHEN NOT panduck_reader_enabled(fam)
+        THEN error('panduck: reader for format ''' || fam ||
+                   ''' is disabled (see panduck_enabled_readers and panduck_disabled_readers)')
+    WHEN NOT coalesce(panduck_ensure_extension(panduck_family_extension(fam)), false)
+        THEN error('panduck: format ''' || panduck_family_label(fmt, fam) || ''' needs ' ||
+                   panduck_family_extension(fam) || ': INSTALL ' || panduck_family_extension(fam) ||
+                   ' FROM community; LOAD ' || panduck_family_extension(fam))
+    WHEN fam = 'log' AND panduck_format_sub(fmt) IS NOT NULL
+         AND NOT (starts_with(lower(panduck_format_sub(fmt)), 'regexp:')
+                  OR starts_with(lower(panduck_format_sub(fmt)), 'config:'))
+         AND NOT coalesce(panduck_log_format_known(src, fmt), false)
+        THEN error('panduck: duck_hunt has no log format ''' || panduck_format_sub(fmt) ||
+                   ''' (see duck_hunt_formats())')
+    ELSE true
+END)SQL"},
+
+    {DEFAULT_SCHEMA,
+     "panduck_family_read_sql",
+     {"src", "fmt", "fam", "reader_params", "events", nullptr},
+     {{nullptr, nullptr}},
+     R"SQL(CASE
+    WHEN NOT panduck_family_check(src, fmt, fam)
+        THEN NULL
+    WHEN fam = 'ast'
+        THEN 'SELECT ' || panduck_block_cols() || ' FROM (SELECT block AS b FROM ast_to_blocks(' ||
+             panduck_quote(src) ||
+             CASE WHEN panduck_format_sub(fmt) IS NULL THEN ''
+                  ELSE ', language := ' || panduck_quote(panduck_format_sub(fmt)) END ||
+             panduck_render_params(reader_params) || '))'
+    WHEN fam = 'transcript'
+        THEN 'SELECT kind, element_type, content, level, encoding, attributes, element_order FROM read_session(' ||
+             panduck_quote(src) || ', runtime := ' || panduck_quote(coalesce(panduck_format_sub(fmt), 'auto')) ||
+             ', filename := false' || panduck_render_params(reader_params) || ')'
+    WHEN fam = 'log' AND panduck_format_sub(fmt) IS NULL AND coalesce(panduck_detect_log_format(src, fmt), '') = ''
+        THEN error('panduck: no log format matched ' || src ||
+                   '; name one with format := ''log:<format>'' (see duck_hunt_formats())')
+    WHEN fam = 'log' AND events
+        THEN panduck_log_read_sql(src, fmt, reader_params)
+    WHEN fam = 'log'
+        THEN 'SELECT * FROM panduck_log_blocks(' || panduck_quote(panduck_log_read_sql(src, fmt, reader_params)) ||
+             ', ' || panduck_quote(panduck_log_sub(src, fmt)) || ')'
+    ELSE error('panduck: format family ''' || coalesce(fam, '<NULL>') ||
+               ''' has no dispatch branch -- this is a panduck bug')
+END)SQL"},
+
     {DEFAULT_SCHEMA,
      "panduck_supported_paths",
      {nullptr},
@@ -2736,6 +2849,28 @@ SELECT * FROM query(panduck_wrap_expand(
         WHEN pages IS NULL
             THEN error('panduck: pages must be N or N-M, got <NULL>')
 
+        -- FORMAT FAMILIES: format := 'ast:<lang>' | 'log:<format>' | 'transcript:<runtime>',
+        -- or a bare family (sub auto), or with format 'auto' a .log that duck_hunt detects.
+        -- AHEAD OF THE PLURAL BRANCH, deliberately: that branch picks a reader per path from
+        -- the registry and never looks at `format`, so a glob read as a family would
+        -- silently become a document read. Each family's function takes a glob itself.
+        -- panduck's own options do not apply here and say so; reader_params passes the
+        -- extension's own parameters through.
+        WHEN panduck_doc_family(src::VARCHAR, format) IS NOT NULL
+            THEN CASE
+                WHEN typeof(src) LIKE '%[]'
+                    THEN error('panduck: format ''' ||
+                               panduck_family_label(format, panduck_doc_family(src::VARCHAR, format)) ||
+                               ''' takes one path or glob, not a list')
+                WHEN filename
+                    THEN error('panduck: filename is not supported for ' ||
+                               panduck_family_label(format, panduck_doc_family(src::VARCHAR, format)))
+                WHEN attributes IS DISTINCT FROM 'default'
+                    THEN error('panduck: attributes is not supported for ' ||
+                               panduck_family_label(format, panduck_doc_family(src::VARCHAR, format)))
+                ELSE panduck_family_read_sql(src::VARCHAR, format, panduck_doc_family(src::VARCHAR, format),
+                                             reader_params, false) END
+
         -- src::VARCHAR IS COALESCED HERE (round-2 error() audit) because this branch is
         -- reachable with a NULL src: a caller forcing format := 'data' explicitly makes
         -- panduck_resolved_format resolve to 'data' regardless of src, e.g.
@@ -3089,6 +3224,62 @@ SELECT * FROM query(panduck_wrap_expand(
     END
 , expand_embedded)
 )
+)SQL"};
+
+//! panduck_log_blocks -- duck_hunt events as duck_blocks, for format := 'log:...'.
+//!
+//! One section per duck_hunt group (group, then scope, then unit), in the order each
+//! first appears; one paragraph per event under it, in event order. The paragraph is
+//! the event's message, and severity, ref_file, ref_line, error_code and test_name ride
+//! along as attributes when present (NULL and '' are dropped: duck_hunt fills
+//! absent text columns with ''). A log with no groups gets one section named by
+//! its format. doc_table(..., format := 'log:...') skips this and returns the event
+//! table as it is: logs are tabular already.
+//!
+//! `events_sql` is the read_duck_hunt_log call panduck_family_read_sql built; it is a
+//! constant, so query() accepts it.
+const DefaultTableMacro LOG_BLOCKS_MACRO = {DEFAULT_SCHEMA,
+                                            "panduck_log_blocks",
+                                            {"events_sql", "log_format", nullptr},
+                                            {{nullptr, nullptr}},
+                                            R"SQL(
+WITH ev AS (SELECT row_number() OVER (ORDER BY event_id) AS rn, * FROM query(events_sql)),
+k AS (SELECT *, coalesce("group", '') AS g_, coalesce(scope, '') AS s_, coalesce(unit, '') AS u_ FROM ev),
+sec AS (SELECT g_, s_, u_, min(rn) AS first_rn, any_value("group") AS grp, any_value(scope) AS sc,
+               any_value(unit) AS un
+        FROM k GROUP BY g_, s_, u_),
+secn AS (SELECT *, row_number() OVER (ORDER BY first_rn) AS sn FROM sec),
+b AS (
+    SELECT sn, 0 AS pos, 'heading' AS element_type,
+           coalesce(nullif(concat_ws(' / ', grp, sc, un), ''), log_format) AS content,
+           map_from_entries(list_filter([{'key': 'heading_level', 'value': '1'}, {'key': 'group', 'value': grp},
+                                         {'key': 'scope', 'value': sc}, {'key': 'unit', 'value': un}],
+                                        lambda e: e.value IS NOT NULL AND e.value <> '')) AS attributes
+    FROM secn
+    UNION ALL
+    SELECT secn.sn, k.rn, 'paragraph', coalesce(k.message, k.log_content, ''),
+           map_from_entries(list_filter([{'key': 'severity', 'value': k.severity::VARCHAR},
+                                         {'key': 'ref_file', 'value': k.ref_file::VARCHAR},
+                                         {'key': 'ref_line', 'value': k.ref_line::VARCHAR},
+                                         {'key': 'error_code', 'value': k.error_code::VARCHAR},
+                                         {'key': 'test_name', 'value': k.test_name::VARCHAR}],
+                                        lambda e: e.value IS NOT NULL AND e.value <> ''))
+    FROM k JOIN secn USING (g_, s_, u_))
+SELECT 'block' AS kind, element_type, content, 1 AS level, 'text' AS encoding, attributes,
+       (row_number() OVER (ORDER BY sn, pos) - 1)::INTEGER AS element_order
+FROM b
+ORDER BY sn, pos
+)SQL"};
+
+//! panduck_log_events -- the duck_hunt event table for format := 'log' or 'log:<sub>',
+//! with the same gate, extension check, sub validation and detection as a document
+//! read. doc_table's log path.
+const DefaultTableMacro LOG_EVENTS_MACRO = {DEFAULT_SCHEMA,
+                                            "panduck_log_events",
+                                            {"src", "format", nullptr},
+                                            {{nullptr, nullptr}},
+                                            R"SQL(
+SELECT * FROM query(panduck_family_read_sql(src, format, 'log', MAP {}, true))
 )SQL"};
 
 // read_panduck_table -- duckeye's --raw. DuckDB's replacement scan already
@@ -3609,10 +3800,10 @@ void RegisterReaderRegistry(ExtensionLoader &loader) {
 	                      {"SELECT * FROM panduck_register_doc_reader('custom', 'read_custom', "
 	                       "['.custom'])"});
 
-	for (auto *tm :
-	     {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO, &READ_PDF_BLOCKS_IMPL_MACRO,
-	      &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO, &DOC_SEARCH_SECTIONS_MACRO,
-	      &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO, &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO}) {
+	for (auto *tm : {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO,
+	                 &READ_PDF_BLOCKS_IMPL_MACRO, &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO,
+	                 &DOC_SEARCH_SECTIONS_MACRO, &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO,
+	                 &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO, &LOG_BLOCKS_MACRO, &LOG_EVENTS_MACRO}) {
 		auto info = DefaultTableFunctionGenerator::CreateTableMacroInfo(*tm);
 		loader.RegisterFunction(*info);
 	}

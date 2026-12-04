@@ -99,6 +99,122 @@ SELECT panduck_supported_paths();      -- ['.arrow', '.csv', …]
 it answered `code` for everything, `panduck_can_read` would be true for every path and
 would mean nothing.
 
+## Format families
+
+A format family sends a read to a sibling extension that reads something other than a
+document. Name the family and its sub-format in the `format` parameter:
+
+```
+format := name | family ':' sub-format | family
+```
+
+| family | extension | function called | the sub-format is passed as |
+|---|---|---|---|
+| `ast` | sitting_duck | `ast_to_blocks(src, language := sub-format)` | the named `language` parameter |
+| `log` | duck_hunt | `read_duck_hunt_log(src, sub-format)` | the second positional argument |
+| `transcript` | quackie_stack | `read_session(src, runtime := sub-format)` | the named `runtime` parameter |
+
+```sql
+SELECT * FROM read_panduck_doc('main.py', format := 'ast:python');
+SELECT * FROM read_panduck_doc('build.log', format := 'log:cargo_build');
+SELECT * FROM read_panduck_doc('ci.log', format := 'log:regexp:^ERROR');
+SELECT * FROM read_panduck_doc('session.jsonl', format := 'transcript:claude-code');
+SELECT * FROM doc_reader('build.log', format := 'log');
+SELECT * FROM doc_table('build.log', 1, format := 'log:cargo_build');
+SELECT * FROM panduck_reader_families();
+```
+
+The same value works in `read_panduck_doc`, `doc_reader`, `doc_table`, `doc_tables` and
+the `FORMAT` option of `ATTACH ... (TYPE panduck)`.
+
+The rules:
+
+- panduck splits the value on its **first** `:` only. `log:regexp:^ERROR` gives duck_hunt
+  the sub-format `regexp:^ERROR`.
+- The family is case-insensitive. The sub-format is not changed, because a regexp or a path
+  in it is case-sensitive.
+- A bare family (`ast`, `log`, `transcript`) means "this family, sub-format auto".
+- The sub-format is the extension's own name. panduck keeps no aliases and no copy of the
+  extensions' value lists. Use `transcript:claude-code`, not `transcript:claude`.
+- `ast:X` always goes to sitting_duck, also when `X` is a document format. `ast:html`
+  parses HTML source with sitting_duck. `html` reads the page with panduck's HTML reader.
+- `code` keeps its meaning: the sitting_duck fallback. It is the same reader as bare `ast`.
+- No registry format name contains `:`, so no existing format value changes its meaning.
+- An unknown family fails, and the error lists the families.
+- If the extension is not installed, the error names it and gives the install line:
+  `format 'log:cargo_build' needs duck_hunt: INSTALL duck_hunt FROM community; LOAD duck_hunt`.
+
+Pass the extension's other parameters with `reader_params`:
+
+```sql
+SELECT * FROM read_panduck_doc('ci.log', format := 'log:pytest_text',
+                               reader_params := MAP {'severity_threshold': 'warning'});
+```
+
+`filename`, `attributes` and `pages` are panduck's own options. They do not apply to a
+family, and a read that sets one fails with an error.
+
+### Logs
+
+- panduck validates a named sub-format with duck_hunt before the read. Without this,
+  `read_duck_hunt_log` reads an unknown second argument as a path. Sub-formats that start
+  with `regexp:` or `config:` go to duck_hunt unchanged.
+- Bare `log` runs `duck_hunt_detect_format` on the first 8 KB of the file, as it is, so
+  its answer is duck_hunt's own. If no format matches, the read fails. duck_hunt alone
+  returns 0 rows, which looks like a clean log. Only a NUL byte makes a head binary;
+  other invalid UTF-8 bytes become `?`. A read detects once per file per query.
+- Bare `log` costs what duck_hunt's detector costs. Its time grows faster than linearly
+  with the length of one line, so an 8 KB head that is one long line takes about 13 s
+  (measured on duck_hunt v1.14.0: a cargo log around one 7,800-character line). A head
+  of short lines takes about 0.01 s.
+- A read with no format guesses `log` for a `.log` file that duck_hunt detects. To keep
+  the guess fast, panduck cuts each line of the head to 512 bytes first.
+  `panduck_log_head(path)` returns that cut head. A cut line can make the detector match
+  the wrong format, so when the cut shortens any line, panduck does not guess, and the
+  read takes the path it took before format families. When no line is cut, the cut
+  head is the whole head, and the guess is the format that bare `log` detects. A `.log`
+  with a line longer than 512 bytes in its first 8 KB (a JSON report, JSON lines, a
+  stack dump) is therefore not guessed: give `format := 'log'` or `'log:<format>'`. A
+  JSON report larger than 8 KB is not detected: name its format.
+- `doc_table(..., format := 'log:...')` returns duck_hunt's event table as it is. A log has
+  one table, so `n` is 1. `doc_tables` lists that one table without reading the file. It
+  applies the same checks as `doc_table` (the policy gate, the installed extension and the
+  sub-format), and fails with the same error. A missing file also fails, when
+  `doc_tables` attaches the path.
+- `read_panduck_doc` and `doc_reader` return duck_blocks. There is one `heading` per
+  duck_hunt group (group, then scope, then unit), in the order each group first occurs.
+  Under each heading there is one `paragraph` per event, which holds the event's message.
+  `severity`, `ref_file`, `ref_line`, `error_code` and `test_name` are attributes of the
+  paragraph, when duck_hunt gives them. A log with no groups gets one heading, named by
+  its format.
+
+### Transcripts
+
+Bare `transcript` passes `runtime := 'auto'`. quackie_stack detects the harness, not
+panduck.
+
+### With no format
+
+`format := 'auto'` adds one guess before the `code` fallback. If no registered reader
+claims `.log`, and duck_hunt is installed and detects a format, panduck reads a `.log`
+file as `log`. A guess never raises. If duck_hunt is missing or detects nothing, the read
+takes the path it took before.
+
+There is no guess for a `.jsonl` transcript. quackie_stack has no detection function, and
+panduck does not check for a harness itself.
+
+### Policy
+
+The policy name of a family is the family: `SET panduck_disabled_readers = 'log'` closes
+`log` and `log:*`. `ast` and `code` are one reader under two names, and policy treats
+them as one name. A denylist that names either closes both. An allowlist that names
+either admits both. When `log` is closed, the `.log` guess is off.
+
+`panduck_reader_families()` shows the family table, with the columns `family`,
+`reader_ext`, `function`, `sub_param` and `source`. The three rows are built in. It is a
+separate table from `panduck_reader_registry()`, because a family is chosen by name and
+never by a path. An extension cannot register its own family yet.
+
 ## Registering your own reader
 
 ```sql

@@ -17,6 +17,7 @@
 #include "pandoc_reader.hpp"
 #include "dblocks_reader.hpp"
 #include "reader_registry.hpp"
+#include "reader_families.hpp"
 #include "reader_sniff.hpp"
 #include "rst_reader.hpp"
 #include "rtf_reader.hpp"
@@ -151,6 +152,8 @@ static void LoadInternal(ExtensionLoader &loader) {
 	// BEFORE THE REGISTRY, whose expand_embedded macro calls panduck_blocks_parse_embedded.
 	panduck::RegisterEmbeddedTableFunctions(loader);
 	RegisterReaderRegistry(loader);
+	// The format families (ast:, log:, transcript:) that read_panduck_doc dispatches to.
+	RegisterReaderFamilies(loader);
 	RegisterReaderSniffFunction(loader);
 	RegisterAttachStorage(loader);
 	RegisterDocTablesFunctions(loader);

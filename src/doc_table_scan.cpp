@@ -2,7 +2,6 @@
 
 #include "doc_table_scan.hpp"
 
-#include "reader_families.hpp"
 #include "reader_registry.hpp"
 
 #include "duckdb/common/file_system.hpp"
@@ -91,15 +90,7 @@ string OrNull(const string &s) {
 //! registered later is attachable without a change here. 'pandoc' and 'code' are not
 //! registry rows: read_panduck_doc reaches them only through `format :=` (its dispatch in
 //! reader_registry.cpp has a branch for each), so they are listed by name.
-//!
-//! A format FAMILY value (ast:<lang>, log:<format>, transcript:<runtime>, or a bare family) is
-//! accepted too, with only its family part lower-cased: the sub belongs to the extension, and
-//! a regexp or a path in it is case-sensitive. An unknown family raises here, naming the
-//! families, before anything is read.
 string ParseFormat(const string &raw) {
-	if (!readers::FormatFamilyOf(raw).empty()) {
-		return readers::NormalizeFormatValue(raw);
-	}
 	auto v = StringUtil::Lower(raw);
 	vector<string> valid {"auto", "pandoc", "code"};
 	for (auto &e : readers::ReaderRegistry::Get().Entries()) {

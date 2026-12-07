@@ -142,9 +142,6 @@ Two registries drive dispatch, and neither is a hand-kept table:
   it plans to read, and which function does the reading.
 - **`panduck_reader_registry()`** — derived from that, plus claims for formats whose
   extensions cannot describe themselves.
-- **`panduck_reader_families()`** — the format families. `format := 'ast:<lang>'`,
-  `'log:<format>'` or `'transcript:<runtime>'` sends a read to sitting_duck, duck_hunt or
-  quackie_stack. A family is chosen by name, never by a path, so it is not a registry row.
 
 Adding a reader means flipping one row from `planned` to `implemented`. Dispatch picks it
 up with **no change to dispatch code** — `read_panduck_doc` contains no branch naming

@@ -677,3 +677,22 @@ SELECT count(*) FROM read_epub_blocks('test/fixtures/spine_order.epub')
 WHERE content IN ('Before the break.', 'After the break.');
 ----
 2
+
+# ---------------------------------------------------------------------------
+# A chapter that is not well-formed XML degrades; the book still reads.
+# malformed_chapters.epub: chapter 1 is XHTML; chapter 2 has HTML habits
+# (<br>, <hr>, &nbsp;, &mdash;, a bare &); chapter 3 has an unclosed <p>.
+# pandoc's EPUB of the Rust book had 22 of 26 chapters like these.
+# ---------------------------------------------------------------------------
+query T
+SELECT content FROM read_epub_blocks('test/fixtures/malformed_chapters.epub')
+WHERE element_type = 'heading' ORDER BY element_order;
+----
+Well Formed
+HTML Isms
+
+query I
+SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed_chapters.epub')
+WHERE content IN ('The first chapter parses as XML.', 'Unclosed', 'Second paragraph survives.');
+----
+3

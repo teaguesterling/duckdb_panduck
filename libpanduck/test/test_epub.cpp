@@ -96,8 +96,7 @@ void RunEpubTests() {
 	for (size_t i = 0; i < book.size(); i++) {
 		const std::string c = Content(book[i]);
 		well_formed = well_formed || c.find("The first chapter parses as XML.") != std::string::npos;
-		repaired_heading =
-		    repaired_heading || (book[i].element_type == Vocab(V::TYPE_HEADING) && c == "HTML Isms");
+		repaired_heading = repaired_heading || (book[i].element_type == Vocab(V::TYPE_HEADING) && c == "HTML Isms");
 		// &nbsp; is U+00A0 and &mdash; U+2014; the bare & reads as itself.
 		repaired_text = repaired_text || c.find("two\xC2\xA0\xE2\x80\x94 Rc & Arc & friends.") != std::string::npos;
 		text_heading = text_heading || c.find("Unclosed") != std::string::npos;

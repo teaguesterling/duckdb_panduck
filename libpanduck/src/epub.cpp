@@ -877,32 +877,32 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 //! (`&amp;name;`) so the parse goes through and the reader can still see it.
 const std::map<std::string, uint32_t> &HtmlEntities() {
 	static const std::map<std::string, uint32_t> table = {
-	    {"nbsp", 0xA0},    {"iexcl", 0xA1},   {"cent", 0xA2},    {"pound", 0xA3},  {"yen", 0xA5},
-	    {"sect", 0xA7},    {"uml", 0xA8},     {"copy", 0xA9},    {"ordf", 0xAA},   {"laquo", 0xAB},
-	    {"not", 0xAC},     {"shy", 0xAD},     {"reg", 0xAE},     {"macr", 0xAF},   {"deg", 0xB0},
-	    {"plusmn", 0xB1},  {"sup2", 0xB2},    {"sup3", 0xB3},    {"acute", 0xB4},  {"micro", 0xB5},
-	    {"para", 0xB6},    {"middot", 0xB7},  {"sup1", 0xB9},    {"ordm", 0xBA},   {"raquo", 0xBB},
-	    {"frac14", 0xBC},  {"frac12", 0xBD},  {"frac34", 0xBE},  {"iquest", 0xBF}, {"times", 0xD7},
-	    {"divide", 0xF7},  {"Agrave", 0xC0},  {"Aacute", 0xC1},  {"Auml", 0xC4},   {"Ccedil", 0xC7},
-	    {"Eacute", 0xC9},  {"Ntilde", 0xD1},  {"Ouml", 0xD6},    {"Uuml", 0xDC},   {"szlig", 0xDF},
-	    {"agrave", 0xE0},  {"aacute", 0xE1},  {"acirc", 0xE2},   {"auml", 0xE4},   {"aring", 0xE5},
-	    {"ccedil", 0xE7},  {"egrave", 0xE8},  {"eacute", 0xE9},  {"ecirc", 0xEA},  {"euml", 0xEB},
-	    {"iacute", 0xED},  {"iuml", 0xEF},    {"ntilde", 0xF1},  {"oacute", 0xF3}, {"ouml", 0xF6},
-	    {"uacute", 0xFA},  {"uuml", 0xFC},    {"ndash", 0x2013}, {"mdash", 0x2014}, {"lsquo", 0x2018},
-	    {"rsquo", 0x2019}, {"sbquo", 0x201A}, {"ldquo", 0x201C}, {"rdquo", 0x201D}, {"bdquo", 0x201E},
-	    {"dagger", 0x2020}, {"Dagger", 0x2021}, {"bull", 0x2022}, {"hellip", 0x2026}, {"permil", 0x2030},
-	    {"prime", 0x2032}, {"Prime", 0x2033}, {"lsaquo", 0x2039}, {"rsaquo", 0x203A}, {"euro", 0x20AC},
-	    {"trade", 0x2122}, {"larr", 0x2190},  {"uarr", 0x2191},  {"rarr", 0x2192}, {"darr", 0x2193},
-	    {"harr", 0x2194},  {"rArr", 0x21D2},  {"lArr", 0x21D0},  {"hArr", 0x21D4}, {"minus", 0x2212},
-	    {"le", 0x2264},    {"ge", 0x2265},    {"ne", 0x2260},    {"infin", 0x221E}, {"thinsp", 0x2009},
-	    {"ensp", 0x2002},  {"emsp", 0x2003},  {"zwnj", 0x200C},  {"zwj", 0x200D},  {"lrm", 0x200E},
-	    {"rlm", 0x200F},   {"alpha", 0x3B1},  {"beta", 0x3B2},   {"gamma", 0x3B3}, {"delta", 0x3B4},
-	    {"lambda", 0x3BB}, {"mu", 0x3BC},     {"pi", 0x3C0},     {"sigma", 0x3C3}, {"check", 0x2713}};
+	    {"nbsp", 0xA0},     {"iexcl", 0xA1},    {"cent", 0xA2},     {"pound", 0xA3},    {"yen", 0xA5},
+	    {"sect", 0xA7},     {"uml", 0xA8},      {"copy", 0xA9},     {"ordf", 0xAA},     {"laquo", 0xAB},
+	    {"not", 0xAC},      {"shy", 0xAD},      {"reg", 0xAE},      {"macr", 0xAF},     {"deg", 0xB0},
+	    {"plusmn", 0xB1},   {"sup2", 0xB2},     {"sup3", 0xB3},     {"acute", 0xB4},    {"micro", 0xB5},
+	    {"para", 0xB6},     {"middot", 0xB7},   {"sup1", 0xB9},     {"ordm", 0xBA},     {"raquo", 0xBB},
+	    {"frac14", 0xBC},   {"frac12", 0xBD},   {"frac34", 0xBE},   {"iquest", 0xBF},   {"times", 0xD7},
+	    {"divide", 0xF7},   {"Agrave", 0xC0},   {"Aacute", 0xC1},   {"Auml", 0xC4},     {"Ccedil", 0xC7},
+	    {"Eacute", 0xC9},   {"Ntilde", 0xD1},   {"Ouml", 0xD6},     {"Uuml", 0xDC},     {"szlig", 0xDF},
+	    {"agrave", 0xE0},   {"aacute", 0xE1},   {"acirc", 0xE2},    {"auml", 0xE4},     {"aring", 0xE5},
+	    {"ccedil", 0xE7},   {"egrave", 0xE8},   {"eacute", 0xE9},   {"ecirc", 0xEA},    {"euml", 0xEB},
+	    {"iacute", 0xED},   {"iuml", 0xEF},     {"ntilde", 0xF1},   {"oacute", 0xF3},   {"ouml", 0xF6},
+	    {"uacute", 0xFA},   {"uuml", 0xFC},     {"ndash", 0x2013},  {"mdash", 0x2014},  {"lsquo", 0x2018},
+	    {"rsquo", 0x2019},  {"sbquo", 0x201A},  {"ldquo", 0x201C},  {"rdquo", 0x201D},  {"bdquo", 0x201E},
+	    {"dagger", 0x2020}, {"Dagger", 0x2021}, {"bull", 0x2022},   {"hellip", 0x2026}, {"permil", 0x2030},
+	    {"prime", 0x2032},  {"Prime", 0x2033},  {"lsaquo", 0x2039}, {"rsaquo", 0x203A}, {"euro", 0x20AC},
+	    {"trade", 0x2122},  {"larr", 0x2190},   {"uarr", 0x2191},   {"rarr", 0x2192},   {"darr", 0x2193},
+	    {"harr", 0x2194},   {"rArr", 0x21D2},   {"lArr", 0x21D0},   {"hArr", 0x21D4},   {"minus", 0x2212},
+	    {"le", 0x2264},     {"ge", 0x2265},     {"ne", 0x2260},     {"infin", 0x221E},  {"thinsp", 0x2009},
+	    {"ensp", 0x2002},   {"emsp", 0x2003},   {"zwnj", 0x200C},   {"zwj", 0x200D},    {"lrm", 0x200E},
+	    {"rlm", 0x200F},    {"alpha", 0x3B1},   {"beta", 0x3B2},    {"gamma", 0x3B3},   {"delta", 0x3B4},
+	    {"lambda", 0x3BB},  {"mu", 0x3BC},      {"pi", 0x3C0},      {"sigma", 0x3C3},   {"check", 0x2713}};
 	return table;
 }
 
 bool IsVoidTag(const std::string &tag) {
-	static const std::set<std::string> voids = {"area", "base", "br",   "col",   "embed",  "hr",    "img",
+	static const std::set<std::string> voids = {"area",  "base", "br",   "col",   "embed",  "hr",    "img",
 	                                            "input", "link", "meta", "param", "source", "track", "wbr"};
 	return voids.count(tag) > 0;
 }
@@ -1026,8 +1026,9 @@ std::string RepairXhtml(const std::string &in) {
 
 bool IsBreakingTag(const std::string &tag) {
 	static const std::set<std::string> tags = {
-	    "p",  "div", "br", "hr", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote",
-	    "tr", "table", "section", "article", "aside", "header", "footer", "nav", "figure", "figcaption", "dd", "dt"};
+	    "p",       "div",   "br",     "hr",     "li",  "ul",         "ol",         "h1",    "h2",
+	    "h3",      "h4",    "h5",     "h6",     "pre", "blockquote", "tr",         "table", "section",
+	    "article", "aside", "header", "footer", "nav", "figure",     "figcaption", "dd",    "dt"};
 	return tags.count(tag) > 0;
 }
 

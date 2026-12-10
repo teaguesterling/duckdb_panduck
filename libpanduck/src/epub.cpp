@@ -853,6 +853,263 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 	}
 }
 
+// ---------------------------------------------------------------------------
+// lenient chapter parsing
+//
+// A content document is meant to be XHTML, and a strict XML parse is right for
+// the container and the OPF: without them there is no book. A CHAPTER is
+// different. EPUBs in the wild carry HTML that is not well-formed XML -- `<br>`
+// with no slash, `&nbsp;`, a bare `&` -- because e-book readers parse leniently
+// and nobody notices. MEASURED in the duckeyefs spike: pandoc 3.9 wrote the Rust
+// book as an EPUB with 22 of 26 chapters failing pugixml, and the whole book was
+// refused for it. So a chapter that fails gets two more tries, and the book is
+// read either way:
+//
+//   1. RepairXhtml fixes the HTML-isms an XML parser rejects and nothing else:
+//      named entities XML does not define, a bare `&`, and void elements written
+//      without a closing slash. The repaired text is the same document.
+//   2. If that still fails (an unclosed <p>, say), ChapterAsText keeps the
+//      chapter's text as paragraphs, split where block-level tags were.
+//      Structure is lost for that chapter only; its words are not.
+
+//! HTML named entities that XML does not predefine, as code points. The common
+//! ones in book text; an entity not listed here is written out as text
+//! (`&amp;name;`) so the parse goes through and the reader can still see it.
+const std::map<std::string, uint32_t> &HtmlEntities() {
+	static const std::map<std::string, uint32_t> table = {
+	    {"nbsp", 0xA0},    {"iexcl", 0xA1},   {"cent", 0xA2},    {"pound", 0xA3},  {"yen", 0xA5},
+	    {"sect", 0xA7},    {"uml", 0xA8},     {"copy", 0xA9},    {"ordf", 0xAA},   {"laquo", 0xAB},
+	    {"not", 0xAC},     {"shy", 0xAD},     {"reg", 0xAE},     {"macr", 0xAF},   {"deg", 0xB0},
+	    {"plusmn", 0xB1},  {"sup2", 0xB2},    {"sup3", 0xB3},    {"acute", 0xB4},  {"micro", 0xB5},
+	    {"para", 0xB6},    {"middot", 0xB7},  {"sup1", 0xB9},    {"ordm", 0xBA},   {"raquo", 0xBB},
+	    {"frac14", 0xBC},  {"frac12", 0xBD},  {"frac34", 0xBE},  {"iquest", 0xBF}, {"times", 0xD7},
+	    {"divide", 0xF7},  {"Agrave", 0xC0},  {"Aacute", 0xC1},  {"Auml", 0xC4},   {"Ccedil", 0xC7},
+	    {"Eacute", 0xC9},  {"Ntilde", 0xD1},  {"Ouml", 0xD6},    {"Uuml", 0xDC},   {"szlig", 0xDF},
+	    {"agrave", 0xE0},  {"aacute", 0xE1},  {"acirc", 0xE2},   {"auml", 0xE4},   {"aring", 0xE5},
+	    {"ccedil", 0xE7},  {"egrave", 0xE8},  {"eacute", 0xE9},  {"ecirc", 0xEA},  {"euml", 0xEB},
+	    {"iacute", 0xED},  {"iuml", 0xEF},    {"ntilde", 0xF1},  {"oacute", 0xF3}, {"ouml", 0xF6},
+	    {"uacute", 0xFA},  {"uuml", 0xFC},    {"ndash", 0x2013}, {"mdash", 0x2014}, {"lsquo", 0x2018},
+	    {"rsquo", 0x2019}, {"sbquo", 0x201A}, {"ldquo", 0x201C}, {"rdquo", 0x201D}, {"bdquo", 0x201E},
+	    {"dagger", 0x2020}, {"Dagger", 0x2021}, {"bull", 0x2022}, {"hellip", 0x2026}, {"permil", 0x2030},
+	    {"prime", 0x2032}, {"Prime", 0x2033}, {"lsaquo", 0x2039}, {"rsaquo", 0x203A}, {"euro", 0x20AC},
+	    {"trade", 0x2122}, {"larr", 0x2190},  {"uarr", 0x2191},  {"rarr", 0x2192}, {"darr", 0x2193},
+	    {"harr", 0x2194},  {"rArr", 0x21D2},  {"lArr", 0x21D0},  {"hArr", 0x21D4}, {"minus", 0x2212},
+	    {"le", 0x2264},    {"ge", 0x2265},    {"ne", 0x2260},    {"infin", 0x221E}, {"thinsp", 0x2009},
+	    {"ensp", 0x2002},  {"emsp", 0x2003},  {"zwnj", 0x200C},  {"zwj", 0x200D},  {"lrm", 0x200E},
+	    {"rlm", 0x200F},   {"alpha", 0x3B1},  {"beta", 0x3B2},   {"gamma", 0x3B3}, {"delta", 0x3B4},
+	    {"lambda", 0x3BB}, {"mu", 0x3BC},     {"pi", 0x3C0},     {"sigma", 0x3C3}, {"check", 0x2713}};
+	return table;
+}
+
+bool IsVoidTag(const std::string &tag) {
+	static const std::set<std::string> voids = {"area", "base", "br",   "col",   "embed",  "hr",    "img",
+	                                            "input", "link", "meta", "param", "source", "track", "wbr"};
+	return voids.count(tag) > 0;
+}
+
+bool IsNameChar(char c) {
+	return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == ':' || c == '.';
+}
+
+//! Fix what an XML parser rejects in HTML-flavoured XHTML, and nothing else:
+//! entities, bare ampersands and void elements. Comments, CDATA and processing
+//! instructions are copied untouched, since `&` and `<br>` mean nothing there.
+std::string RepairXhtml(const std::string &in) {
+	std::string out;
+	out.reserve(in.size() + in.size() / 16);
+	size_t i = 0;
+	while (i < in.size()) {
+		char c = in[i];
+		if (c == '<') {
+			// Copied verbatim: <!-- -->, <![CDATA[ ]]>, <? ?>, <!DOCTYPE>.
+			const char *close = NULL;
+			if (in.compare(i, 4, "<!--") == 0) {
+				close = "-->";
+			} else if (in.compare(i, 9, "<![CDATA[") == 0) {
+				close = "]]>";
+			} else if (in.compare(i, 2, "<?") == 0) {
+				close = "?>";
+			} else if (in.compare(i, 2, "<!") == 0) {
+				close = ">";
+			}
+			if (close) {
+				size_t end = in.find(close, i);
+				end = end == std::string::npos ? in.size() : end + std::string(close).size();
+				out.append(in, i, end - i);
+				i = end;
+				continue;
+			}
+			// A tag. Find its end, skipping quoted attribute values.
+			size_t j = i + 1;
+			char quote = 0;
+			while (j < in.size()) {
+				char d = in[j];
+				if (quote) {
+					if (d == quote) {
+						quote = 0;
+					}
+				} else if (d == '"' || d == '\'') {
+					quote = d;
+				} else if (d == '>') {
+					break;
+				}
+				j++;
+			}
+			if (j >= in.size()) {
+				// No closing '>': a stray '<' in text.
+				out += "&lt;";
+				i++;
+				continue;
+			}
+			std::string tag_text = in.substr(i, j - i + 1);
+			bool closing = tag_text.size() > 1 && tag_text[1] == '/';
+			size_t n = closing ? 2 : 1;
+			size_t name_end = n;
+			while (name_end < tag_text.size() && IsNameChar(tag_text[name_end])) {
+				name_end++;
+			}
+			std::string name = Lower(tag_text.substr(n, name_end - n));
+			if (name.empty()) {
+				// `<` followed by a space or digit is text ("a < b").
+				out += "&lt;";
+				i++;
+				continue;
+			}
+			if (IsVoidTag(name)) {
+				if (closing) {
+					// </br> and friends: the element was already closed.
+					i = j + 1;
+					continue;
+				}
+				size_t k = tag_text.size() - 2; // the char before '>'
+				while (k > 0 && std::isspace(static_cast<unsigned char>(tag_text[k]))) {
+					k--;
+				}
+				if (tag_text[k] != '/') {
+					tag_text.insert(tag_text.size() - 1, "/");
+				}
+			}
+			out += tag_text;
+			i = j + 1;
+			continue;
+		}
+		if (c == '&') {
+			size_t j = i + 1;
+			while (j < in.size() && j - i <= 32 && (std::isalnum(static_cast<unsigned char>(in[j])) || in[j] == '#')) {
+				j++;
+			}
+			std::string name = in.substr(i + 1, j - i - 1);
+			bool terminated = j < in.size() && in[j] == ';';
+			if (terminated && !name.empty()) {
+				if (name[0] == '#' || name == "amp" || name == "lt" || name == "gt" || name == "quot" ||
+				    name == "apos") {
+					out.append(in, i, j - i + 1);
+					i = j + 1;
+					continue;
+				}
+				auto it = HtmlEntities().find(name);
+				if (it != HtmlEntities().end()) {
+					out += "&#" + std::to_string(it->second) + ";";
+					i = j + 1;
+					continue;
+				}
+			}
+			out += "&amp;";
+			i++;
+			continue;
+		}
+		out += c;
+		i++;
+	}
+	return out;
+}
+
+bool IsBreakingTag(const std::string &tag) {
+	static const std::set<std::string> tags = {
+	    "p",  "div", "br", "hr", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote",
+	    "tr", "table", "section", "article", "aside", "header", "footer", "nav", "figure", "figcaption", "dd", "dt"};
+	return tags.count(tag) > 0;
+}
+
+//! The last resort for a chapter no repair makes well-formed: its text, as a
+//! minimal XHTML body of paragraphs, cut where a block-level tag stood. Scripts,
+//! styles and the head are dropped; entities are decoded by the parse, after
+//! RepairXhtml-style escaping of what is left.
+void ChapterAsText(const std::string &in, pugi::xml_document &doc) {
+	std::vector<std::string> paras;
+	std::string cur;
+	auto flush = [&]() {
+		// Collapse whitespace the way a browser does.
+		std::string norm;
+		bool space = false;
+		for (char ch : cur) {
+			if (std::isspace(static_cast<unsigned char>(ch))) {
+				space = !norm.empty();
+			} else {
+				if (space) {
+					norm += ' ';
+					space = false;
+				}
+				norm += ch;
+			}
+		}
+		if (!norm.empty()) {
+			paras.push_back(norm);
+		}
+		cur.clear();
+	};
+	size_t i = 0;
+	std::string skip_until; // inside <script>, <style> or <head>
+	while (i < in.size()) {
+		if (in[i] == '<') {
+			size_t j = in.find('>', i);
+			if (j == std::string::npos) {
+				cur += in.substr(i);
+				break;
+			}
+			std::string tag_text = in.substr(i + 1, j - i - 1);
+			bool closing = !tag_text.empty() && tag_text[0] == '/';
+			size_t n = closing ? 1 : 0;
+			size_t e = n;
+			while (e < tag_text.size() && IsNameChar(tag_text[e])) {
+				e++;
+			}
+			std::string name = Lower(tag_text.substr(n, e - n));
+			if (!skip_until.empty()) {
+				if (closing && name == skip_until) {
+					skip_until.clear();
+				}
+			} else if (!closing && (name == "script" || name == "style" || name == "head")) {
+				if (tag_text.empty() || tag_text[tag_text.size() - 1] != '/') {
+					skip_until = name;
+				}
+			} else if (IsBreakingTag(name)) {
+				flush();
+			}
+			i = j + 1;
+			continue;
+		}
+		if (skip_until.empty()) {
+			cur += in[i];
+		}
+		i++;
+	}
+	flush();
+	auto body = doc.append_child("html").append_child("body");
+	for (auto &text : paras) {
+		auto p = body.append_child("p");
+		// The text still holds entity references; RepairXhtml leaves the defined
+		// ones and escapes the rest, and a one-node parse decodes them.
+		pugi::xml_document frag;
+		std::string wrapped = "<t>" + RepairXhtml(text) + "</t>";
+		if (frag.load_buffer(wrapped.data(), wrapped.size(), pugi::parse_default | pugi::parse_ws_pcdata)) {
+			p.append_child(pugi::node_pcdata).set_value(frag.child("t").text().get());
+		} else {
+			p.append_child(pugi::node_pcdata).set_value(text.c_str());
+		}
+	}
+}
+
 //! Parse one archive member as XML. REPORTS failure through `status` and
 //! returns false; the caller returns an empty result and src/epub_reader.cpp
 //! raises the InvalidInputException this used to throw itself.
@@ -1037,8 +1294,16 @@ std::vector<EpubBlock> ParseEpubFile(ByteSource &source, ContainerStatus &status
 			          // ours
 		}
 		pugi::xml_document content;
-		if (!ParseXml(doc_xml, doc_path, content, status)) {
-			return std::vector<EpubBlock>();
+		// A CHAPTER that is not well-formed is repaired, or read as text, rather
+		// than failing the book (see "lenient chapter parsing" above). Its status
+		// is local: only the container and the OPF can fail a whole book.
+		ContainerStatus chapter_status;
+		if (!ParseXml(doc_xml, doc_path, content, chapter_status)) {
+			content.reset();
+			if (!ParseXml(RepairXhtml(doc_xml), doc_path, content, chapter_status)) {
+				content.reset();
+				ChapterAsText(doc_xml, content);
+			}
 		}
 		auto html = content.child("html");
 

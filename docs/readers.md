@@ -194,6 +194,15 @@ carries a `#fragment` that resolution would drop.
     outright: `No entry on path: OEBPS/pkg/../text/ch1.xhtml`. This is why
     `spine_order.epub` is a panduck-only unit fixture rather than a differential one.
 
+!!! note "A chapter with bad XML degrades, the book does not fail"
+    EPUB 2 books often carry HTML habits in their chapters: `<br>`, `&nbsp;`, a bare `&`,
+    an unclosed `<p>`. pandoc's own EPUB of the Rust book has 22 of 26 chapters like this.
+    panduck reads such a chapter in three steps: strict XML first; then a repaired copy
+    (void tags closed, HTML entities mapped to code points, stray `&` and `<` escaped);
+    then, if that still fails, the chapter's text as plain paragraphs. A damaged
+    `container.xml` or package document still raises, because without them there is no
+    reading order. `test/fixtures/malformed_chapters.epub` carries one chapter of each kind.
+
 **Reads:** tables, images, and lists including nested depth (a nested list lands two
 levels below its parent, matching the DOCX, ODT and RTF readers on the same logical
 document).

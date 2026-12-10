@@ -81,6 +81,34 @@ void RunEpubTests() {
 	CHECK(!missing.Ok());
 	CHECK_EQ(static_cast<int>(missing.code), static_cast<int>(::panduck::ContainerStatus::NOT_A_ZIP));
 	CHECK(none.empty());
+
+	// A CHAPTER THAT IS NOT WELL-FORMED XML no longer fails the book. The fixture's
+	// chapter 2 has HTML-isms a repair fixes (`<br>`, `&nbsp;`, a bare `&`, `<img>`
+	// and `<hr>` with no slash); chapter 3 has an unclosed <p> no repair fixes, so it
+	// is read as text. Both keep their words; chapter 1 is untouched.
+	::panduck::ContainerStatus lenient;
+	const std::vector<::panduck::Block> book =
+	    ::panduck::epub::ReadEpub(FixturePath("malformed_chapters.epub"), lenient);
+	CHECK(lenient.Ok());
+	CheckVocabularyShape("epub (malformed chapters)", book);
+	bool well_formed = false, repaired_heading = false, repaired_text = false, text_heading = false,
+	     text_second = false, text_quotes = false;
+	for (size_t i = 0; i < book.size(); i++) {
+		const std::string c = Content(book[i]);
+		well_formed = well_formed || c.find("The first chapter parses as XML.") != std::string::npos;
+		repaired_heading = repaired_heading || (book[i].element_type == Vocab(V::TYPE_HEADING) && c == "HTML Isms");
+		// &nbsp; is U+00A0 and &mdash; U+2014; the bare & reads as itself.
+		repaired_text = repaired_text || c.find("two\xC2\xA0\xE2\x80\x94 Rc & Arc & friends.") != std::string::npos;
+		text_heading = text_heading || c.find("Unclosed") != std::string::npos;
+		text_second = text_second || c.find("Second paragraph survives.") != std::string::npos;
+		text_quotes = text_quotes || c.find("Ownership rules \xE2\x80\x9Cstay\xE2\x80\x9D.") != std::string::npos;
+	}
+	CHECK_MSG(well_formed, "a malformed chapter must not cost the well-formed one its text");
+	CHECK_MSG(repaired_heading, "a repaired chapter keeps its structure: 'HTML Isms' should still be a heading");
+	CHECK_MSG(repaired_text, "a repaired chapter lost its text or its entities");
+	CHECK_MSG(text_heading, "the unrepairable chapter lost its heading text");
+	CHECK_MSG(text_second, "the unrepairable chapter lost its second paragraph");
+	CHECK_MSG(text_quotes, "the unrepairable chapter did not decode &ldquo; and &rdquo;");
 }
 
 } // namespace panduck_test

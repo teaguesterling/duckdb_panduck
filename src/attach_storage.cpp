@@ -87,8 +87,20 @@ void TakeOptions(AttachOptions &options, AttachPlan &plan) {
 //! and the metadata shape were measured across readers first (attach_views.test header).
 vector<std::pair<string, string>> ContentViews(const AttachPlan &plan) {
 	const string b = "WITH b AS (SELECT * FROM " + ReadDocSql(plan.path, plan.format) + ") ";
-	const string h = "h AS (SELECT TRY_CAST(attributes['heading_level'] AS INTEGER) AS level, content AS title, "
-	                 "attributes['id'] AS id, element_order FROM b WHERE element_type = 'heading') ";
+	// `title` is the FULL title of a heading, as doc_toc gives it: the heading's own content, else the
+	// content of the inline rows under it (a heading with bold, a link or inline code has NULL content
+	// in html, docx and tex-like readers), else ''. `bo` is the nearest row above that is not inline:
+	// the inline rows whose `bo` is a heading are its title. Two window passes and one join, no
+	// range self-join, and no duck_block_utils (doc_code_blocks does the same).
+	const string h = "n AS (SELECT element_order, element_type, kind, content, attributes, "
+	                 "last_value(CASE WHEN kind IS DISTINCT FROM 'inline' THEN element_order END IGNORE NULLS) "
+	                 "OVER (ORDER BY element_order) AS bo FROM b), "
+	                 "w AS (SELECT bo AS ho, string_agg(content, '' ORDER BY element_order) AS words FROM n "
+	                 "WHERE kind = 'inline' AND content IS NOT NULL GROUP BY bo), "
+	                 "h AS (SELECT TRY_CAST(n.attributes['heading_level'] AS INTEGER) AS level, "
+	                 "coalesce(n.content, nullif(w.words, ''), '') AS title, "
+	                 "n.attributes['id'] AS id, n.element_order FROM n LEFT JOIN w ON w.ho = n.element_order "
+	                 "WHERE n.element_type = 'heading') ";
 	return {
 	    {"headings", b + ", " + h + "SELECT level, title, id, element_order FROM h ORDER BY element_order"},
 	    // A section ends at the next heading of the same or a higher level (doc_section's rule),

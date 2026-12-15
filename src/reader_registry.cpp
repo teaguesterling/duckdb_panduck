@@ -2673,6 +2673,123 @@ FROM c LEFT JOIN x USING (filename)
 ORDER BY c.filename
 )SQL"};
 
+//! doc_sections -- one row per heading: ids and paths from duck_block_utils, and the span of the
+//! section. TWO SPANS, TWO COLUMNS. `end_order` is the end of the section WITH its subsections: the
+//! row before the next heading of the same or a higher level, else the last row of the file. It
+//! equals the ATTACH `sections` view and doc_section. `content` (only with content := true) is the
+//! section's OWN text: up to the next heading of any level, without the heading, '' when empty.
+//!
+//! `in_hd` marks the heading rows and the inline rows under them (a formatted heading carries its
+//! words there). duck_blocks_sections_structs is fed only those: the whole list is far slower.
+//! `end_order` has no range self-join, which grows faster than the input: `n` looks FORWARD
+//! (a running minimum over the rows after this one, newest first) once per level, and a heading
+//! picks the column of its own level. Levels 1 to 9 exist; a deeper heading ends at the next heading.
+//! The default call builds no `content`: the text version is a separate query, chosen by the caller.
+//! The arguments reach these two macros as a list literal, so each file is read once.
+static const std::string DOC_SECTIONS_B_HEAD = R"SQL(
+SELECT filename, element_order, element_type, kind, level, content, encoding, attributes,
+       max(element_order) OVER (PARTITION BY filename) AS mx,
+       (element_type = 'heading' OR (kind = 'inline' AND
+           last_value(CASE WHEN kind <> 'inline' OR element_type = 'heading' THEN element_type END IGNORE NULLS)
+               OVER w = 'heading')) AS in_hd)SQL";
+static const std::string DOC_SECTIONS_B_HD = R"SQL(,
+       last_value(CASE WHEN element_type = 'heading' THEN element_order END IGNORE NULLS) OVER w AS hd)SQL";
+static const std::string DOC_SECTIONS_B_TAIL = R"SQL(
+FROM query(panduck_doc_once_sql(srcs, format, expand_embedded))
+WINDOW w AS (PARTITION BY filename ORDER BY element_order)
+)SQL";
+static const std::string DOC_SECTIONS_MID = R"SQL(
+st AS (
+    SELECT filename, any_value(mx) AS mx,
+           unnest(duck_blocks_sections_structs(list(struct_pack(kind := kind, element_type := element_type,
+               content := content, level := level, encoding := encoding, attributes := attributes,
+               element_order := element_order) ORDER BY element_order))) AS s
+    FROM b WHERE in_hd GROUP BY filename
+),
+h AS (
+    SELECT filename, mx, s.section_id AS section_id, s.section_path AS section_path, s.parent_id AS parent_id,
+           s.level::INTEGER AS level, s.title AS title, s.start_order::INTEGER AS start_order
+    FROM st
+),
+n AS (
+    SELECT *,
+           min(CASE WHEN level <= 1 THEN start_order END) OVER f AS n1,
+           min(CASE WHEN level <= 2 THEN start_order END) OVER f AS n2,
+           min(CASE WHEN level <= 3 THEN start_order END) OVER f AS n3,
+           min(CASE WHEN level <= 4 THEN start_order END) OVER f AS n4,
+           min(CASE WHEN level <= 5 THEN start_order END) OVER f AS n5,
+           min(CASE WHEN level <= 6 THEN start_order END) OVER f AS n6,
+           min(CASE WHEN level <= 7 THEN start_order END) OVER f AS n7,
+           min(CASE WHEN level <= 8 THEN start_order END) OVER f AS n8,
+           min(CASE WHEN level <= 9 THEN start_order END) OVER f AS n9,
+           min(start_order) OVER f AS nx
+    FROM h
+    WINDOW f AS (PARTITION BY filename ORDER BY start_order DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+),
+e AS (
+    SELECT filename, section_id, section_path, parent_id, level, title, start_order,
+           coalesce(CASE level WHEN 1 THEN n1 WHEN 2 THEN n2 WHEN 3 THEN n3 WHEN 4 THEN n4 WHEN 5 THEN n5
+                               WHEN 6 THEN n6 WHEN 7 THEN n7 WHEN 8 THEN n8 WHEN 9 THEN n9 ELSE nx END - 1,
+                    mx)::INTEGER AS end_order
+    FROM n
+)
+)SQL";
+static const std::string DOC_SECTIONS_ROWS_SQL =
+    "WITH b AS (" + DOC_SECTIONS_B_HEAD + DOC_SECTIONS_B_TAIL + ")," + DOC_SECTIONS_MID +
+    "SELECT * FROM e ORDER BY filename, start_order";
+static const std::string DOC_SECTIONS_TEXT_SQL =
+    "WITH b AS MATERIALIZED (" + DOC_SECTIONS_B_HEAD + DOC_SECTIONS_B_HD + DOC_SECTIONS_B_TAIL + ")," +
+    DOC_SECTIONS_MID + R"SQL(,
+tx AS (
+    SELECT filename, hd,
+           duck_blocks_to_text(list(struct_pack(kind := kind, element_type := element_type, content := content,
+               level := level, encoding := encoding, attributes := attributes, element_order := element_order)
+               ORDER BY element_order)) AS content
+    FROM b WHERE hd IS NOT NULL AND NOT in_hd GROUP BY filename, hd
+)
+SELECT e.*, coalesce(tx.content, '') AS content
+FROM e LEFT JOIN tx ON tx.filename = e.filename AND tx.hd = e.start_order
+ORDER BY e.filename, e.start_order
+)SQL";
+
+const DefaultTableMacro DOC_SECTIONS_ROWS_MACRO = {DEFAULT_SCHEMA,
+                                                   "panduck_doc_sections_rows",
+                                                   {"srcs", "format", "expand_embedded", nullptr},
+                                                   {{nullptr, nullptr}},
+                                                   DOC_SECTIONS_ROWS_SQL.c_str()};
+const DefaultTableMacro DOC_SECTIONS_TEXT_MACRO = {DEFAULT_SCHEMA,
+                                                   "panduck_doc_sections_text",
+                                                   {"srcs", "format", "expand_embedded", nullptr},
+                                                   {{nullptr, nullptr}},
+                                                   DOC_SECTIONS_TEXT_SQL.c_str()};
+
+//! The guards are doc_toc's: a NULL option is refused by name, and the installed duck_block_utils
+//! must have the functions the query names (asked of the catalog, not of a version function).
+const DefaultTableMacro DOC_SECTIONS_MACRO = {
+    DEFAULT_SCHEMA,
+    "doc_sections",
+    {"src", nullptr},
+    {{"format", "'auto'"}, {"expand_embedded", "false"}, {"content", "false"}, {nullptr, nullptr}},
+    R"SQL(
+SELECT * FROM query(
+    CASE WHEN format IS NULL
+    THEN error('panduck: cannot use NULL as argument for "format"')
+    WHEN content IS NULL
+    THEN error('panduck: cannot use NULL as argument for "content"')
+    WHEN NOT panduck_ensure_extension('duck_block_utils')
+    THEN error('panduck: doc_sections needs the duck_block_utils extension (INSTALL duck_block_utils FROM community)')
+    WHEN NOT panduck_function_exists('duck_blocks_sections_structs')
+         OR (content AND NOT panduck_function_exists('duck_blocks_to_text'))
+    THEN error('panduck: doc_sections needs duck_block_utils >= 3.0.0; the installed build lacks '
+               'duck_blocks_sections_structs or duck_blocks_to_text. Run UPDATE EXTENSIONS, or see '
+               'panduck_dependencies()')
+    ELSE 'SELECT * FROM panduck_doc_sections_' || CASE WHEN content THEN 'text' ELSE 'rows' END || '([' ||
+         array_to_string(list_transform(panduck_source_list(src), lambda p: panduck_quote(p)), ', ') || '], ' ||
+         panduck_quote(format) || ', ' || coalesce(expand_embedded, false)::VARCHAR || ')'
+    END
+)
+)SQL"};
+
 //! doc_reader -- READING MODE: the page without its named chrome (duckeye ask 5).
 //!
 //! Taken from duckeye's duckeye_reader (feat/reader-mode d959ad3), so that duckeye, its
@@ -3874,7 +3991,8 @@ void RegisterReaderRegistry(ExtensionLoader &loader) {
 	     {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO, &READ_PDF_BLOCKS_IMPL_MACRO,
 	      &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO, &DOC_SEARCH_SECTIONS_MACRO,
 	      &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO, &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO,
-	      &DOC_LINKS_MACRO, &DOC_IMAGES_MACRO, &DOC_CODE_BLOCKS_MACRO, &DOC_METADATA_MACRO, &DOC_STATS_MACRO}) {
+	      &DOC_LINKS_MACRO, &DOC_IMAGES_MACRO, &DOC_CODE_BLOCKS_MACRO, &DOC_METADATA_MACRO, &DOC_STATS_MACRO,
+	      &DOC_SECTIONS_ROWS_MACRO, &DOC_SECTIONS_TEXT_MACRO, &DOC_SECTIONS_MACRO}) {
 		auto info = DefaultTableFunctionGenerator::CreateTableMacroInfo(*tm);
 		loader.RegisterFunction(*info);
 	}

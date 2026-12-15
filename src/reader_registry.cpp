@@ -2496,11 +2496,12 @@ ORDER BY filename, element_order
 //! blocks get a NULL section, as the ATTACH `code` view gave before this function existed.
 //! The struct keeps a NULL title from being skipped: IGNORE NULLS on the bare content would
 //! return an earlier heading's title for a block under a heading with no content.
-const DefaultTableMacro DOC_CODE_BLOCKS_MACRO = {DEFAULT_SCHEMA,
-                                                 "doc_code_blocks",
-                                                 {"src", nullptr},
-                                                 {{"format", "'auto'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
-                                                 R"SQL(
+const DefaultTableMacro DOC_CODE_BLOCKS_MACRO = {
+    DEFAULT_SCHEMA,
+    "doc_code_blocks",
+    {"src", nullptr},
+    {{"format", "'auto'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
+    R"SQL(
 WITH b AS (
     SELECT filename, element_order, element_type, kind, content, attributes,
            last_value(CASE WHEN element_type = 'heading' THEN struct_pack(title := content) END IGNORE NULLS)

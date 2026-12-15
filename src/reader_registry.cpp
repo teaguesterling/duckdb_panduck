@@ -1606,12 +1606,27 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
     {DEFAULT_SCHEMA,
      "panduck_wrap_expand",
      {"sql", "flag", nullptr},
-     {{nullptr, nullptr}},
+     {{"with_filename", "false"}, {nullptr, nullptr}},
+     // WITH `filename`, EXPANSION RUNS ONCE PER FILE AND THE COLUMN IS PUT BACK. The
+     // expander rebuilds every block from the canonical seven fields, so an eighth
+     // `filename` column was dropped without a word; and it took every file's blocks as
+     // ONE list, so element_order ran on across files. Each group is the blocks of one
+     // file, in the order the arms produced them (pd_seq), and the groups come back in
+     // file order.
      "CASE WHEN NOT flag THEN sql "
      "     WHEN NOT panduck_ensure_extension('markdown') "
      "       THEN error('panduck: expand_embedded needs the markdown extension "
      "' || "
      "                  '(INSTALL markdown FROM community)') "
+     "     WHEN with_filename "
+     "       THEN 'SELECT u.*, pd_fn AS filename FROM (SELECT pd_fn, "
+     "unnest(panduck_expand_embedded(pd_bl)) AS u FROM (SELECT pd_fn, pd_bl "
+     "FROM (SELECT b.filename AS pd_fn, min(b.pd_seq) AS pd_first, "
+     "list({kind: b.kind, element_type: b.element_type, content: b.content, "
+     "level: b.level, encoding: b.encoding, attributes: b.attributes, "
+     "element_order: b.element_order} ORDER BY b.pd_seq) AS pd_bl FROM "
+     "(SELECT row_number() OVER () AS pd_seq, * FROM (' || sql || ')) b "
+     "GROUP BY b.filename) ORDER BY pd_first))' "
      "     ELSE 'SELECT u.* FROM (SELECT "
      "unnest(panduck_expand_embedded(list(b))) ' || "
      "          'AS u FROM (' || sql || ') b)' END"},
@@ -2877,12 +2892,12 @@ SELECT * FROM query(panduck_wrap_expand(
         -- SEVEN columns -- the parameter accepted and silently ignored, exactly as `pages`
         -- was, and exactly as `attributes` would have been without the guard above.
         --
-        -- PDF IS EXCLUDED BY NAME because it is the one special-cased branch that DOES
-        -- project filename, and `IS DISTINCT FROM` rather than `<>` because
+        -- PDF, TOML AND YAML ARE EXCLUDED BY NAME because they are the special-cased branches
+        -- that DO project filename (toml and yaml since the branches below were given the column), and `IS DISTINCT FROM` rather than `<>` because
         -- panduck_resolved_format is NULL for the code fallback (no registry format and
         -- format := 'auto'), which is precisely where `NULL <> 'pdf'` would have skipped
         -- this guard and let the defect survive in the one branch nothing else covers.
-        WHEN filename AND panduck_resolved_format(src::VARCHAR, format) IS DISTINCT FROM 'pdf'
+        WHEN filename AND coalesce(panduck_resolved_format(src::VARCHAR, format) NOT IN ('pdf', 'toml', 'yaml'), true)
             THEN error('panduck: filename is not supported for ' ||
                        coalesce(panduck_resolved_format(src::VARCHAR, format), 'this source'))
 
@@ -2970,13 +2985,17 @@ SELECT * FROM query(panduck_wrap_expand(
             THEN 'SELECT ''block'' AS kind, ''metadata'' AS element_type, ' ||
                  'content AS content, 1 AS level, ' ||
                  '''toml'' AS encoding, MAP {''role'': ''document''} AS attributes, ' ||
-                 '0 AS element_order FROM read_text(' || panduck_quote(src::VARCHAR) || ')'
+                 '0 AS element_order' ||
+                 CASE WHEN filename THEN ', ' || panduck_quote(src::VARCHAR) || ' AS filename' ELSE '' END ||
+                 ' FROM read_text(' || panduck_quote(src::VARCHAR) || ')'
 
         WHEN panduck_resolved_format(src::VARCHAR, format) = 'yaml'
             THEN 'SELECT ''block'' AS kind, ''metadata'' AS element_type, ' ||
                  'content AS content, 1 AS level, ' ||
                  '''yaml'' AS encoding, MAP {''role'': ''document''} AS attributes, ' ||
-                 '0 AS element_order FROM read_text(' || panduck_quote(src::VARCHAR) || ')'
+                 '0 AS element_order' ||
+                 CASE WHEN filename THEN ', ' || panduck_quote(src::VARCHAR) || ' AS filename' ELSE '' END ||
+                 ' FROM read_text(' || panduck_quote(src::VARCHAR) || ')'
 
         -- ONE ZIM ARTICLE IS A DOCUMENT. zim://<archive>.zim/<path> resolves through the
         -- zim extension to the article's HTML, which then reads exactly like any other
@@ -3087,7 +3106,7 @@ SELECT * FROM query(panduck_wrap_expand(
                    ''' but read_panduck_doc has no branch for it -- the registry claims ' ||
                    'the format and dispatch does not handle it. This is a panduck bug.')
     END
-, expand_embedded)
+, expand_embedded, filename)
 )
 )SQL"};
 

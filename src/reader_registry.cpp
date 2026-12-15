@@ -2427,6 +2427,92 @@ const DefaultTableMacro DOC_SEARCH_SECTIONS_BLOCKS_MACRO = {DEFAULT_SCHEMA,
                                                             {{"match", "'contains'"}, {nullptr, nullptr}},
                                                             DOC_SEARCH_SECTIONS_BLOCKS_SQL.c_str()};
 
+//! doc_links, doc_images, doc_code_blocks -- what a document links to, shows and quotes.
+//!
+//! Each reads through read_panduck_doc with filename := true, so a path, a glob and a list
+//! all work, and `filename` is the first column. The ATTACH `links`, `images` and `code`
+//! views call these, so the logic exists once. The ATTACH views keep their released column
+//! names (`address`, `alt`, `content`).
+//!
+//! LINK TEXT IS NOT ALWAYS IN THE LINK ROW. For [**bold** link](u1), and for
+//! <a href="u1"><b>bold</b> link</a>, the `link` row has NULL content and the words sit in
+//! the inline rows under it, one level deeper (`bold`, then `text`). The link's own content
+//! is used when it has some; else the content of the rows under it, in order. A row is
+//! under a link while every row since the link is deeper than the link: `c` is the nearest
+//! link above a row, `cl` its level, and `ml` the running minimum level since `c`. That is
+//! three window passes. A range self-join (rows between a link and the next row at its
+//! level) grows faster than the input; this does not. An image under a link adds no words.
+const DefaultTableMacro DOC_LINKS_MACRO = {DEFAULT_SCHEMA,
+                                           "doc_links",
+                                           {"src", nullptr},
+                                           {{"format", "'auto'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
+                                           R"SQL(
+WITH b AS (
+    SELECT filename, element_order, element_type, level, content, attributes
+    FROM read_panduck_doc(src, format := format, filename := true, expand_embedded := expand_embedded)
+),
+l AS (
+    SELECT *,
+           last_value(CASE WHEN element_type = 'link' THEN element_order END IGNORE NULLS) OVER w AS c,
+           last_value(CASE WHEN element_type = 'link' THEN level END IGNORE NULLS) OVER w AS cl
+    FROM b WINDOW w AS (PARTITION BY filename ORDER BY element_order)
+),
+m AS (
+    SELECT *, min(CASE WHEN element_order > c THEN level END)
+                  OVER (PARTITION BY filename, c ORDER BY element_order) AS ml
+    FROM l WHERE c IS NOT NULL
+),
+t AS (
+    SELECT filename, c, string_agg(content, '' ORDER BY element_order) AS text
+    FROM m
+    WHERE element_order > c AND ml > cl AND element_type <> 'image' AND content IS NOT NULL
+    GROUP BY filename, c
+)
+SELECT b.filename, coalesce(b.content, nullif(t.text, '')) AS text, b.attributes['href'] AS url,
+       b.attributes['title'] AS title, b.element_order
+FROM b LEFT JOIN t ON t.filename = b.filename AND t.c = b.element_order
+WHERE b.element_type = 'link'
+ORDER BY b.filename, b.element_order
+)SQL"};
+
+//! alt_text is the image row's content, else its `alt` attribute: html fills both, rst
+//! fills the content, and a reader may fill only the attribute.
+const DefaultTableMacro DOC_IMAGES_MACRO = {DEFAULT_SCHEMA,
+                                            "doc_images",
+                                            {"src", nullptr},
+                                            {{"format", "'auto'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
+                                            R"SQL(
+SELECT filename, coalesce(content, attributes['alt']) AS alt_text, attributes['src'] AS url,
+       attributes['title'] AS title, element_order
+FROM read_panduck_doc(src, format := format, filename := true, expand_embedded := expand_embedded)
+WHERE element_type = 'image'
+ORDER BY filename, element_order
+)SQL"};
+
+//! Code BLOCKS only: an inline code run is not a block. `language` is the `language`
+//! attribute and nothing else: docx gives the class `source-code`, a style name. `section`
+//! is the content of the nearest heading above the block, any level, NULL before the first
+//! heading. A heading with inline formatting has NULL content in some readers, so its code
+//! blocks get a NULL section, as the ATTACH `code` view gave before this function existed.
+//! The struct keeps a NULL title from being skipped: IGNORE NULLS on the bare content would
+//! return an earlier heading's title for a block under a heading with no content.
+const DefaultTableMacro DOC_CODE_BLOCKS_MACRO = {DEFAULT_SCHEMA,
+                                                 "doc_code_blocks",
+                                                 {"src", nullptr},
+                                                 {{"format", "'auto'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
+                                                 R"SQL(
+WITH b AS (
+    SELECT filename, element_order, element_type, kind, content, attributes,
+           last_value(CASE WHEN element_type = 'heading' THEN struct_pack(title := content) END IGNORE NULLS)
+               OVER (PARTITION BY filename ORDER BY element_order) AS h
+    FROM read_panduck_doc(src, format := format, filename := true, expand_embedded := expand_embedded)
+)
+SELECT filename, attributes['language'] AS language, content AS code, element_order, h.title AS section
+FROM b
+WHERE element_type = 'code' AND kind = 'block'
+ORDER BY filename, element_order
+)SQL"};
+
 //! doc_reader -- READING MODE: the page without its named chrome (duckeye ask 5).
 //!
 //! Taken from duckeye's duckeye_reader (feat/reader-mode d959ad3), so that duckeye, its
@@ -3631,7 +3717,8 @@ void RegisterReaderRegistry(ExtensionLoader &loader) {
 	for (auto *tm :
 	     {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO, &READ_PDF_BLOCKS_IMPL_MACRO,
 	      &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO, &DOC_SEARCH_SECTIONS_MACRO,
-	      &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO, &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO}) {
+	      &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO, &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO,
+	      &DOC_LINKS_MACRO, &DOC_IMAGES_MACRO, &DOC_CODE_BLOCKS_MACRO}) {
 		auto info = DefaultTableFunctionGenerator::CreateTableMacroInfo(*tm);
 		loader.RegisterFunction(*info);
 	}

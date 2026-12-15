@@ -98,10 +98,10 @@ vector<std::pair<string, string>> ContentViews(const AttachPlan &plan) {
 	                     "coalesce((SELECT min(h2.element_order) FROM h h2 WHERE h2.element_order > h.element_order "
 	                     "AND h2.level <= h.level) - 1, (SELECT max(element_order) FROM b)) AS end_order "
 	                     "FROM h ORDER BY element_order"},
-	    {"code", b + ", " + h +
-	                 "SELECT attributes['language'] AS language, content, element_order, "
-	                 "(SELECT arg_max(h.title, h.element_order) FROM h WHERE h.element_order < c.element_order) "
-	                 "AS section FROM b c WHERE c.kind = 'block' AND c.element_type = 'code' ORDER BY element_order"},
+	    // code, links and images call the doc_* macros: one copy of the logic. The released column
+	    // names stay (`content`, `address`, `alt`).
+	    {"code", "SELECT language, code AS content, element_order, section FROM " +
+	                 DocFnSql("doc_code_blocks", plan.path, plan.format) + " ORDER BY element_order"},
 	    // A metadata value is a subtree: the keyed value row, then the inline text under it,
 	    // up to the next row at the same or a lower level.
 	    {"metadata", b + ", m AS (SELECT attributes['key'] AS key, level, element_order FROM b "
@@ -110,10 +110,10 @@ vector<std::pair<string, string>> ContentViews(const AttachPlan &plan) {
 	                     "WHERE x.kind = 'inline' AND x.element_order > m.element_order AND x.element_order < "
 	                     "coalesce((SELECT min(y.element_order) FROM b y WHERE y.element_order > m.element_order "
 	                     "AND y.level <= m.level), 2147483647)) AS value FROM m ORDER BY m.element_order"},
-	    {"links", b + "SELECT content AS text, attributes['href'] AS address, attributes['title'] AS title, "
-	                  "element_order FROM b WHERE element_type = 'link' ORDER BY element_order"},
-	    {"images", b + "SELECT content AS alt, attributes['src'] AS address, attributes['title'] AS title, "
-	                   "element_order FROM b WHERE element_type = 'image' ORDER BY element_order"},
+	    {"links", "SELECT text, url AS address, title, element_order FROM " +
+	                  DocFnSql("doc_links", plan.path, plan.format) + " ORDER BY element_order"},
+	    {"images", "SELECT alt_text AS alt, url AS address, title, element_order FROM " +
+	                   DocFnSql("doc_images", plan.path, plan.format) + " ORDER BY element_order"},
 	};
 }
 

@@ -1,0 +1,76 @@
+# name: test/sql/doc_md_html_links_images_code.test
+# description: doc_links, doc_images and doc_code_blocks on markdown and html
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY A FILE OF ITS OWN. Markdown reads through duckdb_markdown and html through
+# duckdb_webbed. Both are COMMUNITY extensions, installed as html_reader.test does. A
+# local build whose version string has no community builds SKIPS the whole file when the
+# INSTALL fails. So the cases that need them live here, and the native cases (doc_links,
+# doc_images and doc_code_blocks .test) always run.
+# ---------------------------------------------------------------------------
+
+statement ok
+INSTALL markdown FROM community;
+
+statement ok
+INSTALL webbed FROM community;
+
+statement ok
+LOAD markdown;
+
+statement ok
+LOAD webbed;
+
+# WHY: the original report. [**bold** link](u1) gave NULL text. The link around an image
+# (u3) and the link with no text (u4) have no words, so their text is NULL. The image is
+# not a second link: there are 4 rows, one per link.
+query IIII
+SELECT text, url, title, element_order FROM doc_links('test/fixtures/links_nested.md');
+----
+bold link	https://example.com/u1	NULL	3
+plain	https://example.com/u2	Plain title	7
+NULL	https://example.com/u3	NULL	11
+NULL	https://example.com/u4	NULL	14
+
+# WHY: the same shape from html: <a><b>bold</b> link</a>.
+query IIII
+SELECT text, url, title, element_order FROM doc_links('test/fixtures/links_nested.html');
+----
+bold link	https://example.com/u1	NULL	3
+plain	https://example.com/u2	Plain title	7
+NULL	https://example.com/u3	NULL	10
+
+# WHY: the image inside a link is an image row. It is not a link, and the alt text is
+# the image's own.
+query IIII
+SELECT alt_text, url, title, element_order FROM doc_images('test/fixtures/links_nested.md');
+----
+duck alt	duck.png	Duck title	12
+
+# WHY: html fills both the content and the alt attribute; the result is the same text.
+query IIII
+SELECT alt_text, url, title, element_order FROM doc_images('test/fixtures/links_nested.html');
+----
+duck alt	duck.png	Duck title	11
+
+# WHY: the fenced block gives its language; the inline `code` in the last paragraph is
+# not a block.
+query IIII
+SELECT language, code, element_order, section FROM doc_code_blocks('test/fixtures/links_nested.md');
+----
+sql	select 1;	16	Links
+
+query IIII
+SELECT language, code, element_order, section FROM doc_code_blocks('test/fixtures/links_nested.html');
+----
+sql	select 1;	13	Links
+
+# WHY: (needs markdown) a notebook holds its code in cells; expand_embedded reads them. Cell outputs are
+# code blocks with no language, so only the cells that name python are counted here.
+query I
+SELECT count(*) FROM doc_code_blocks('test/fixtures/notebook.ipynb', expand_embedded := true) WHERE language = 'python';
+----
+2

@@ -1,0 +1,127 @@
+# name: test/sql/doc_links.test
+# description: doc_links over a path, a glob or a list: link text with inline formatting, many files, errors
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. doc_links answers "what does this document link to" for a path, a glob or a list,
+# with `filename` first so many files stay apart. The ATTACH `links` view calls it, so
+# the logic exists once.
+#
+# THE CASE THAT MATTERS: LINK TEXT WITH INLINE FORMATTING. For [**bold** link](u1), the
+# `link` row has NULL content and the text sits in the inline rows under it (`bold` and
+# `text`, one level deeper). A function that reads only the link row returns NULL text
+# and the caller loses the words. links_nested.tex holds the same shape as markdown and
+# html do, in a native format, so this test runs in CI without a skip.
+# ---------------------------------------------------------------------------
+
+# WHY: the column names, order and types are the contract. `filename` is first and
+# `element_order` last, as in the other doc_* functions.
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_links('test/fixtures/links_nested.tex'));
+----
+filename	VARCHAR
+text	VARCHAR
+url	VARCHAR
+title	VARCHAR
+element_order	INTEGER
+
+# WHY: the nested text must be joined in document order ("bold" then " link"). The
+# plain link keeps its own content. The third link holds bold, italic and code runs; the
+# text is all of them, in order.
+query IIIII
+SELECT * FROM doc_links('test/fixtures/links_nested.tex');
+----
+test/fixtures/links_nested.tex	bold link	https://example.com/u1	NULL	3
+test/fixtures/links_nested.tex	plain	https://example.com/u2	NULL	7
+test/fixtures/links_nested.tex	bold and italic and code	https://example.com/u3	NULL	10
+
+# WHY: text that follows a link at the same level must not leak into the link before it.
+# The row after link 1 is " and" at level 2; link 1 must end at "bold link".
+query I
+SELECT count(*) FROM doc_links('test/fixtures/links_nested.tex') WHERE text LIKE '% and plain%';
+----
+0
+
+# WHY: each native format puts the link text in `content`; the function returns it
+# unchanged and takes the address from the href attribute.
+query IIII
+SELECT text, url, title, element_order FROM doc_links('test/fixtures/constructs.rst');
+----
+link	https://example.com	NULL	9
+
+query IIII
+SELECT text, url, title, element_order FROM doc_links('test/fixtures/constructs.docx');
+----
+link	https://example.com	NULL	11
+
+query IIII
+SELECT text, url, title, element_order FROM doc_links('test/fixtures/constructs.odt');
+----
+link	https://example.com	NULL	11
+
+query IIII
+SELECT text, url, title, element_order FROM doc_links('test/fixtures/constructs.textile');
+----
+link	https://example.com	NULL	11
+
+query IIII
+SELECT text, url, title, element_order FROM doc_links('test/fixtures/handwritten.org');
+----
+link	http://example.com	NULL	13
+
+# WHY: a glob gives the rows of every match, ordered by filename and then element_order,
+# and `filename` tells the files apart.
+query IIIII
+SELECT * FROM doc_links('test/fixtures/links_*.tex');
+----
+test/fixtures/links_nested.tex	bold link	https://example.com/u1	NULL	3
+test/fixtures/links_nested.tex	plain	https://example.com/u2	NULL	7
+test/fixtures/links_nested.tex	bold and italic and code	https://example.com/u3	NULL	10
+test/fixtures/links_second.tex	second file	https://example.org/s1	NULL	3
+
+# WHY: a list works as a glob does. The order is the filename order, not the order in the
+# list: the caller asked for second, then nested.
+query IIII
+SELECT filename, text, url, element_order FROM doc_links(['test/fixtures/links_second.tex', 'test/fixtures/links_nested.tex']) WHERE element_order = 3;
+----
+test/fixtures/links_nested.tex	bold link	https://example.com/u1	3
+test/fixtures/links_second.tex	second file	https://example.org/s1	3
+
+# WHY: a document with no links gives no rows. It is not an error.
+query I
+SELECT count(*) FROM doc_links('test/fixtures/attach_names.rst');
+----
+0
+
+# WHY: a path with a quote in it must reach the reader as one path. A function that
+# builds SQL text from the path breaks on it.
+query III
+SELECT filename, text, element_order FROM doc_links('test/fixtures/it''s.docx');
+----
+test/fixtures/it's.docx	link	11
+
+# WHY: errors name the cause. A missing file, a glob with no match and a pdf in a
+# many-file call each fail, and the text says which.
+statement error
+SELECT * FROM doc_links('test/fixtures/nope.rst');
+----
+file not found
+
+statement error
+SELECT * FROM doc_links('test/fixtures/zzz*.rst');
+----
+no files matched
+
+statement error
+SELECT * FROM doc_links(['test/fixtures/constructs.odt', 'test/fixtures/two_pages.pdf']);
+----
+cannot be read in a multi-document call yet
+
+# WHY: `format` passes through to the read. (An extensionless file read with an explicit
+# format and filename := true works too: doc_filename_single.test pins that.)
+query I
+SELECT count(*) FROM doc_links('test/fixtures/constructs.rst', format := 'rst');
+----
+1

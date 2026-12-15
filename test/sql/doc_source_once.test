@@ -1,0 +1,90 @@
+# name: test/sql/doc_source_once.test
+# description: doc_links, doc_images and doc_code_blocks read each file once, whatever the list or glob names twice
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. These functions key their windows and joins on `filename`. Two copies of one file
+# share `filename` and `element_order`, so their rows interleaved: the link text of
+# `[**bold** link]` came back as `boldbold link link`, a code block's section was doubled
+# the same way, and doc_code_blocks gave four times the rows, not twice. A list built from a
+# query can hold one path twice, so the decision is: each file is read once, and the
+# output for ['f', 'f'] equals the output for 'f'. read_panduck_doc itself is released
+# and does not change: there a path listed twice gives its rows twice.
+# Native formats only (tex, rst, yaml), so CI runs this without a community extension.
+# ---------------------------------------------------------------------------
+
+# a path listed twice: the link text is not interleaved
+query I
+SELECT list(text ORDER BY element_order) FROM doc_links(['test/fixtures/links_nested.tex', 'test/fixtures/links_nested.tex']);
+----
+[bold link, plain, bold and italic and code]
+
+# the output equals the single-file output, row for row
+query I
+SELECT count(*) FROM (
+    SELECT * FROM doc_links(['test/fixtures/links_nested.tex', 'test/fixtures/links_nested.tex'])
+    EXCEPT
+    SELECT * FROM doc_links('test/fixtures/links_nested.tex')
+);
+----
+0
+
+query II
+SELECT (SELECT count(*) FROM doc_links(['test/fixtures/links_nested.tex', 'test/fixtures/links_nested.tex'])),
+       (SELECT count(*) FROM doc_links('test/fixtures/links_nested.tex'));
+----
+3	3
+
+query II
+SELECT (SELECT count(*) FROM doc_images(['test/fixtures/constructs.rst', 'test/fixtures/constructs.rst'])),
+       (SELECT count(*) FROM doc_images('test/fixtures/constructs.rst'));
+----
+1	1
+
+# code blocks: one row per block, and the section is not interleaved
+query II
+SELECT count(*), list(DISTINCT section) FROM doc_code_blocks(['test/fixtures/code_section.tex', 'test/fixtures/code_section.tex']);
+----
+1	[The bold title]
+
+query II
+SELECT (SELECT count(*) FROM doc_code_blocks(['test/fixtures/constructs.rst', 'test/fixtures/constructs.rst'])),
+       (SELECT count(*) FROM doc_code_blocks('test/fixtures/constructs.rst'));
+----
+2	2
+
+# a glob and a path that overlap: the file is read once
+query I
+SELECT list(text ORDER BY element_order) FROM doc_links(['test/fixtures/links_nested.t*', 'test/fixtures/links_nested.tex']);
+----
+[bold link, plain, bold and italic and code]
+
+# a list that comes down to one file behaves as that file alone. yaml is refused in a
+# many-file call, so this fails if the list is passed on as a list of two.
+query II
+SELECT (SELECT count(*) FROM doc_links(['test/fixtures/config.yaml', 'test/fixtures/config.yaml'])),
+       (SELECT count(*) FROM doc_links('test/fixtures/config.yaml'));
+----
+0	0
+
+# a list of one file behaves as that file too
+query I
+SELECT count(*) FROM doc_links(['test/fixtures/config.yaml']);
+----
+0
+
+# two spellings of one file stay two sources: the filename values differ, so nothing mixes
+query II
+SELECT count(DISTINCT filename), list(text ORDER BY filename, element_order)
+FROM doc_links(['test/fixtures/links_nested.tex', './test/fixtures/links_nested.tex']);
+----
+2	[bold link, plain, bold and italic and code, bold link, plain, bold and italic and code]
+
+# read_panduck_doc is released and does not change: a path listed twice gives its rows twice
+query I
+SELECT (SELECT count(*) FROM read_panduck_doc(['test/fixtures/constructs.rst', 'test/fixtures/constructs.rst']))
+     = 2 * (SELECT count(*) FROM read_panduck_doc('test/fixtures/constructs.rst'));
+----
+true

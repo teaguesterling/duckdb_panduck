@@ -46,7 +46,13 @@ SELECT * FROM r.table_4;
 Invalid Input Error: csv: unterminated quote in record 2
 ```
 
-`images.alt` and the `title` columns are NULL today. No reader sets those attributes yet.
+`code`, `links` and `images` call `doc_code_blocks`, `doc_links` and `doc_images`
+([doc_namespace.md](doc_namespace.md)) and keep their column names: `address` is the function's
+`url`, `alt` is its `alt_text`, and `content` is its `code`. `images.alt` is the text the
+reader gives: `A caption` for rst, and NULL for docx and odt, which do not read it yet. `title` is
+NULL where the reader gives no title. `links.text` is the words of the link, including words
+inside bold or italic runs. `code.section` is the full title of the heading above the block, as
+`doc_toc` gives it, also for a heading with inline formatting (it was NULL there before).
 
 ## Options
 

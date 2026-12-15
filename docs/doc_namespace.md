@@ -395,6 +395,68 @@ SELECT element_order, content FROM doc_section_blocks((SELECT blocks[5:9] FROM d
 
 An empty or `NULL` list returns no rows. A miss returns no rows, as for the path forms.
 
+## `doc_links(src)`, `doc_images(src)` and `doc_code_blocks(src)`
+
+**What a document links to, shows and quotes.** Each takes a path, a glob or a list, and
+`format := 'auto'` and `expand_embedded := false` as `doc_toc` does. Each reads with
+`read_panduck_doc(..., filename := true)`, so `filename` is the first column and the result
+is ordered by `filename`, then `element_order`. The ATTACH `links`, `images` and `code` views
+call them ([attach.md](attach.md)), so the logic exists once. Each file is read once: a path
+listed twice, or a glob and a path that overlap, give the rows of that file once.
+
+| Function | Columns |
+|---|---|
+| `doc_links` | `filename, text, url, title, element_order` |
+| `doc_images` | `filename, alt_text, url, title, element_order` |
+| `doc_code_blocks` | `filename, language, code, element_order, section` |
+
+```
+SELECT * FROM doc_links('test/fixtures/links_nested.tex');
+```
+
+| filename | text | url | title | element_order |
+|---|---|---|---|--:|
+| test/fixtures/links_nested.tex | bold link | https://example.com/u1 | NULL | 3 |
+| test/fixtures/links_nested.tex | plain | https://example.com/u2 | NULL | 7 |
+| test/fixtures/links_nested.tex | bold and italic and code | https://example.com/u3 | NULL | 10 |
+
+```
+SELECT * FROM doc_images('test/fixtures/constructs.rst');
+```
+
+| filename | alt_text | url | title | element_order |
+|---|---|---|---|--:|
+| test/fixtures/constructs.rst | A caption | pic.png | NULL | 36 |
+
+```
+SELECT filename, language, replace(code, chr(10), '|') AS code, element_order, section
+FROM doc_code_blocks('test/fixtures/constructs.rst');
+```
+
+| filename | language | code | element_order | section |
+|---|---|---|--:|---|
+| test/fixtures/constructs.rst | python | def hello():\|return 1 | 31 | Heading Three |
+| test/fixtures/constructs.rst | NULL | an indented code block | 32 | Heading Three |
+
+- **Link text with inline formatting.** For `[**bold** link](u)` and `<a><b>bold</b> link</a>`,
+  the `link` row has NULL content and the words sit in the rows under it. `text` is the link's
+  own content when it has some, else the text of the rows under it, in order. An image inside
+  a link adds no words and is not a second link. A link with no words has NULL `text`.
+- **Limits of `doc_links`.** A link in a table cell is not returned: the reader gives a table as
+  one row. docx and odt give one row per formatted run of a link, so `text` is one run. A link
+  in a heading is not returned for tex, docx and odt: the reader flattens the heading.
+- **`alt_text`** is the image row's content, else its `alt` attribute.
+- **`language`** is the `language` attribute only. docx marks code with the class
+  `source-code`, a style name, so its `language` is NULL.
+- **Blocks only.** An inline code run is not a row of `doc_code_blocks`.
+- **`section`** is the full title of the nearest heading above the block, NULL before the
+  first heading and `''` under an empty heading. It equals the title `doc_toc` gives that heading, also for a heading with
+  inline formatting (`## The **bold** title`, or a link or inline code in it): where a
+  reader gives such a heading no content (html does), the title is the words of the inline
+  rows under it.
+- A document with nothing to list gives no rows. A missing file, a glob with no match and a
+  pdf, yaml or toml file in a many-file call fail, as for `read_panduck_doc`.
+
 ## `doc_reader(src, format := 'auto')` and `doc_reader_blocks(blocks)`
 
 **Reading mode: the page without its named chrome** (duckeye ask 5). It is taken from
@@ -655,17 +717,12 @@ SELECT count(*) FROM read_panduck_doc('test/fixtures/two_pages.pdf',
                                       reader_params := MAP{'ignore_errors': 'true'});
 --  Invalid Input Error: panduck: reader_params is not supported for pdf
 
-SELECT count(*) FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc', filename := true);
---  Invalid Input Error: panduck: filename is not supported for pandoc
-
-SELECT count(*) FROM read_panduck_doc('src/reader_registry.cpp', filename := true);
---  Invalid Input Error: panduck: filename is not supported for this source
 ```
 
-PDF, TOML and YAML are the special-cased branches that *do* project `filename`, so they are
-excluded from that refusal by name. A single toml or yaml file with `filename := true` returns
-the eight-column form. "this source" is the code fallback, which has no registry format to
-name.
+`filename := true` on one file returns the eighth column, last, on every branch: the generic
+readers, pandoc's own AST, an explicit `format` on a file with no extension, pdf, toml, yaml,
+zim articles and the source-code fallback. The ATTACH views read this way, so
+`ATTACH 'page' (TYPE panduck, FORMAT 'html')` works for a file with no extension.
 
 ### `element_order` is per document
 

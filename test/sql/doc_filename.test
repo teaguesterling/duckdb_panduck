@@ -81,10 +81,10 @@ SELECT (SELECT count(*) FROM read_panduck_doc('test/fixtures/handwritten.rst')),
 ----
 17	17
 
-# WHY: the refusal stays for the sources that still cannot project the column. Removing it
-# for yaml and toml must not remove it for pandoc's own AST, which would then accept the
-# parameter and silently ignore it -- the defect the refusal was written against.
-statement error
-SELECT * FROM read_panduck_doc('test/fixtures/handwritten.rst', format := 'pandoc', filename := true);
+# WHY: pandoc's own AST used to be refused here, because it could not project the column
+# and would have accepted the parameter and silently ignored it. It projects it now, so the
+# call returns the eighth column, last: the intent -- no silent seven -- still holds.
+query I
+SELECT list(column_name)[-1] FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/handwritten.rst', format := 'pandoc', filename := true));
 ----
-filename is not supported
+filename

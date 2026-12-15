@@ -1,0 +1,82 @@
+# name: test/sql/attach_links_images_code.test
+# description: the ATTACH links, images and code views call doc_links, doc_images and doc_code_blocks
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. The three views and the three functions answer the same questions. They must give
+# the same answers, so the views call the functions and one copy of the logic exists. The
+# released column names stay: `address` for the link and image address, `alt` for the
+# image text, `content` for the code text. The one change a user can see is link text that
+# was NULL: [**bold** link](u1) has its words in the rows under the link.
+# ---------------------------------------------------------------------------
+
+statement ok
+ATTACH 'test/fixtures/links_nested.tex' AS t (TYPE panduck);
+
+# WHY: the released column names are kept.
+query I
+SELECT string_agg(column_name, ',' ORDER BY column_name) FROM (DESCRIBE SELECT * FROM t.links);
+----
+address,element_order,text,title
+
+query I
+SELECT string_agg(column_name, ',' ORDER BY column_name) FROM (DESCRIBE SELECT * FROM t.images);
+----
+address,alt,element_order,title
+
+query I
+SELECT string_agg(column_name, ',' ORDER BY column_name) FROM (DESCRIBE SELECT * FROM t.code);
+----
+content,element_order,language,section
+
+# WHY: the nested link text is returned by the view, as by the function. Before, links 1
+# and 3 had NULL text.
+query III
+SELECT text, address, element_order FROM t.links;
+----
+bold link	https://example.com/u1	3
+plain	https://example.com/u2	7
+bold and italic and code	https://example.com/u3	10
+
+# WHY: the view and the function give the same rows for every column that carries a
+# value: the two sets differ by nothing, in both directions.
+query I
+SELECT count(*) FROM (
+  (SELECT text, address, title, element_order FROM t.links EXCEPT SELECT text, url, title, element_order FROM doc_links('test/fixtures/links_nested.tex'))
+  UNION ALL
+  (SELECT text, url, title, element_order FROM doc_links('test/fixtures/links_nested.tex') EXCEPT SELECT text, address, title, element_order FROM t.links));
+----
+0
+
+statement ok
+ATTACH 'test/fixtures/constructs.rst' AS r (TYPE panduck);
+
+# WHY: images.alt is not always NULL. The old doc said so; the rst reader gives the text.
+query III
+SELECT alt, address, element_order FROM r.images;
+----
+A caption	pic.png	36
+
+query I
+SELECT count(*) FROM (
+  (SELECT alt, address, title, element_order FROM r.images EXCEPT SELECT alt_text, url, title, element_order FROM doc_images('test/fixtures/constructs.rst'))
+  UNION ALL
+  (SELECT alt_text, url, title, element_order FROM doc_images('test/fixtures/constructs.rst') EXCEPT SELECT alt, address, title, element_order FROM r.images));
+----
+0
+
+query IIII
+SELECT language, replace(content, chr(10), '|'), element_order, section FROM r.code;
+----
+python	def hello():|return 1	31	Heading Three
+NULL	an indented code block	32	Heading Three
+
+query I
+SELECT count(*) FROM (
+  (SELECT language, content, element_order, section FROM r.code EXCEPT SELECT language, code, element_order, section FROM doc_code_blocks('test/fixtures/constructs.rst'))
+  UNION ALL
+  (SELECT language, code, element_order, section FROM doc_code_blocks('test/fixtures/constructs.rst') EXCEPT SELECT language, content, element_order, section FROM r.code));
+----
+0

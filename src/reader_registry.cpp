@@ -1351,6 +1351,26 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      "               ELSE panduck_glob(src::VARCHAR) END "
      "     ELSE [src::VARCHAR] END"},
 
+    // The read_panduck_doc call that doc_links, doc_images and doc_code_blocks run: EACH FILE
+    // IS READ ONCE. Those functions key their windows and joins on `filename`, so two copies
+    // of one file (a path listed twice, or a glob and a path that overlap) interleaved their
+    // rows. The list is expanded first and deduplicated after, and a list that comes down to
+    // one file is passed as that file, so the single-file branches (yaml, toml, pdf) accept it.
+    // Sorted, not first-seen: the functions order their output by filename anyway. Two
+    // spellings of one file stay two sources, their `filename` values differ. read_panduck_doc
+    // itself is not changed.
+    {DEFAULT_SCHEMA,
+     "panduck_doc_once_sql",
+     {"src", "format", "expand_embedded", nullptr},
+     {{nullptr, nullptr}},
+     "'SELECT * FROM read_panduck_doc(' || "
+     "  CASE WHEN len(list_distinct(panduck_source_list(src))) = 1 "
+     "       THEN panduck_quote(list_distinct(panduck_source_list(src))[1]) "
+     "       ELSE '[' || array_to_string(list_transform(list_sort(list_distinct(panduck_source_list(src))), "
+     "                   lambda p: panduck_quote(p)), ', ') || ']' END || "
+     "  ', format := ' || panduck_quote(format) || "
+     "  ', filename := true, expand_embedded := ' || expand_embedded::VARCHAR || ')'"},
+
     // Build the UNION ALL that dispatch runs. One arm per path, joined in list
     // order.
     //
@@ -2427,6 +2447,107 @@ const DefaultTableMacro DOC_SEARCH_SECTIONS_BLOCKS_MACRO = {DEFAULT_SCHEMA,
                                                             {{"match", "'contains'"}, {nullptr, nullptr}},
                                                             DOC_SEARCH_SECTIONS_BLOCKS_SQL.c_str()};
 
+//! doc_links, doc_images, doc_code_blocks -- what a document links to, shows and quotes.
+//!
+//! Each reads through read_panduck_doc with filename := true, so a path, a glob and a list
+//! all work, and `filename` is the first column. The ATTACH `links`, `images` and `code`
+//! views call these, so the logic exists once. The ATTACH views keep their released column
+//! names (`address`, `alt`, `content`).
+//!
+//! LINK TEXT IS NOT ALWAYS IN THE LINK ROW. For [**bold** link](u1), and for
+//! <a href="u1"><b>bold</b> link</a>, the `link` row has NULL content and the words sit in
+//! the inline rows under it, one level deeper (`bold`, then `text`). The link's own content
+//! is used when it has some; else the content of the rows under it, in order. A row is
+//! under a link while every row since the link is deeper than the link: `c` is the nearest
+//! link above a row, `cl` its level, and `ml` the running minimum level since `c`. That is
+//! three window passes. A range self-join (rows between a link and the next row at its
+//! level) grows faster than the input; this does not. An image under a link adds no words.
+const DefaultTableMacro DOC_LINKS_MACRO = {DEFAULT_SCHEMA,
+                                           "doc_links",
+                                           {"src", nullptr},
+                                           {{"format", "'auto'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
+                                           R"SQL(
+WITH b AS (
+    SELECT filename, element_order, element_type, level, content, attributes
+    FROM query(panduck_doc_once_sql(src, format, expand_embedded))
+),
+l AS (
+    SELECT *,
+           last_value(CASE WHEN element_type = 'link' THEN element_order END IGNORE NULLS) OVER w AS c,
+           last_value(CASE WHEN element_type = 'link' THEN level END IGNORE NULLS) OVER w AS cl
+    FROM b WINDOW w AS (PARTITION BY filename ORDER BY element_order)
+),
+m AS (
+    SELECT *, min(CASE WHEN element_order > c THEN level END)
+                  OVER (PARTITION BY filename, c ORDER BY element_order) AS ml
+    FROM l WHERE c IS NOT NULL
+),
+t AS (
+    SELECT filename, c, string_agg(content, '' ORDER BY element_order) AS text
+    FROM m
+    WHERE element_order > c AND ml > cl AND element_type <> 'image' AND content IS NOT NULL
+    GROUP BY filename, c
+)
+SELECT b.filename, coalesce(b.content, nullif(t.text, '')) AS text, b.attributes['href'] AS url,
+       b.attributes['title'] AS title, b.element_order
+FROM b LEFT JOIN t ON t.filename = b.filename AND t.c = b.element_order
+WHERE b.element_type = 'link'
+ORDER BY b.filename, b.element_order
+)SQL"};
+
+//! alt_text is the image row's content, else its `alt` attribute: html fills both, rst
+//! fills the content, and a reader may fill only the attribute.
+const DefaultTableMacro DOC_IMAGES_MACRO = {DEFAULT_SCHEMA,
+                                            "doc_images",
+                                            {"src", nullptr},
+                                            {{"format", "'auto'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
+                                            R"SQL(
+SELECT filename, coalesce(content, attributes['alt']) AS alt_text, attributes['src'] AS url,
+       attributes['title'] AS title, element_order
+FROM query(panduck_doc_once_sql(src, format, expand_embedded))
+WHERE element_type = 'image'
+ORDER BY filename, element_order
+)SQL"};
+
+//! Code BLOCKS only: an inline code run is not a block. `language` is the `language`
+//! attribute and nothing else: docx gives the class `source-code`, a style name. `section`
+//! is the FULL TITLE of the nearest heading above the block, any level, NULL before the
+//! first heading, '' under an empty heading, and it equals the title doc_toc gives that heading. A heading with inline
+//! formatting (`## The **bold** title`, or a link or inline code in it) has NULL content in
+//! some readers, and its words sit in the inline rows under it. So the title is the
+//! heading's own content, else the content of those inline rows, in order. `bo` is the
+//! nearest block row above a row; the inline rows whose `bo` is a heading are its title.
+//! That is two window passes and one join on the heading, and no range self-join.
+const DefaultTableMacro DOC_CODE_BLOCKS_MACRO = {
+    DEFAULT_SCHEMA,
+    "doc_code_blocks",
+    {"src", nullptr},
+    {{"format", "'auto'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
+    R"SQL(
+WITH b AS (
+    SELECT filename, element_order, element_type, kind, content, attributes,
+           last_value(CASE WHEN kind = 'block' THEN element_order END IGNORE NULLS)
+               OVER w AS bo,
+           last_value(CASE WHEN element_type = 'heading' AND kind = 'block' THEN element_order END IGNORE NULLS)
+               OVER w AS ho
+    FROM query(panduck_doc_once_sql(src, format, expand_embedded))
+    WINDOW w AS (PARTITION BY filename ORDER BY element_order)
+),
+t AS (
+    SELECT filename, bo AS ho, string_agg(content, '' ORDER BY element_order) AS words
+    FROM b
+    WHERE kind = 'inline' AND content IS NOT NULL
+    GROUP BY filename, bo
+)
+SELECT b.filename, b.attributes['language'] AS language, b.content AS code, b.element_order,
+       CASE WHEN b.ho IS NULL THEN NULL ELSE coalesce(h.content, nullif(t.words, ''), '') END AS section
+FROM b
+LEFT JOIN b h ON h.filename = b.filename AND h.element_order = b.ho
+LEFT JOIN t ON t.filename = b.filename AND t.ho = b.ho
+WHERE b.element_type = 'code' AND b.kind = 'block'
+ORDER BY b.filename, b.element_order
+)SQL"};
+
 //! doc_reader -- READING MODE: the page without its named chrome (duckeye ask 5).
 //!
 //! Taken from duckeye's duckeye_reader (feat/reader-mode d959ad3), so that duckeye, its
@@ -2884,30 +3005,21 @@ SELECT * FROM query(panduck_wrap_expand(
             THEN error('panduck: reader_params is not supported for ' ||
                        coalesce(panduck_resolved_format(src::VARCHAR, format), 'this source'))
 
-        -- AND `filename` IS THE SAME DEFECT WITH A NON-NULL VALUE, found by looking for the
-        -- pattern rather than for another NULL. Only the generic/plural branches (through
-        -- panduck_read_arms_opt) and the pdf branch below actually PROJECT the provenance
-        -- column. MEASURED: read_panduck_doc('config.toml', filename := true) returned its
-        -- row with no filename column, and format := 'pandoc' with filename := true returned
-        -- SEVEN columns -- the parameter accepted and silently ignored, exactly as `pages`
-        -- was, and exactly as `attributes` would have been without the guard above.
-        --
-        -- PDF, TOML AND YAML ARE EXCLUDED BY NAME because they are the special-cased branches
-        -- that DO project filename (toml and yaml since the branches below were given the
-        -- column), and `IS DISTINCT FROM` rather than `<>` because
-        -- panduck_resolved_format is NULL for the code fallback (no registry format and
-        -- format := 'auto'), which is precisely where `NULL <> 'pdf'` would have skipped
-        -- this guard and let the defect survive in the one branch nothing else covers.
-        WHEN filename AND coalesce(panduck_resolved_format(src::VARCHAR, format) NOT IN ('pdf', 'toml', 'yaml'), true)
-            THEN error('panduck: filename is not supported for ' ||
-                       coalesce(panduck_resolved_format(src::VARCHAR, format), 'this source'))
+        -- `filename` HAS NO REFUSAL: every single-file branch below projects the column, as the
+        -- generic branch does, so `filename := true` on one file returns the eighth column,
+        -- last, whatever reads it. A refusal stood here for the branches that could not
+        -- project it, and it broke the ATTACH views, which read with filename := true and
+        -- a FORMAT (ATTACH 'page' (TYPE panduck, FORMAT 'html')). The branches that build
+        -- their own SQL add `, <src> AS filename` the way the pdf, toml and yaml ones do.
 
         -- PANDOC'S OWN AST, reached by format := 'pandoc' and never by extension. The
         -- generic branch above derives its reader from the file's SUFFIX, and this format
         -- deliberately claims none -- so it needs a branch of its own or it is
         -- unreachable through dispatch entirely.
         WHEN panduck_resolved_format(src::VARCHAR, format) = 'pandoc'
-            THEN 'SELECT * FROM read_pandoc_blocks(' || panduck_quote(src::VARCHAR) || ')'
+            THEN 'SELECT *' ||
+                 CASE WHEN filename THEN ', ' || panduck_quote(src::VARCHAR) || ' AS filename' ELSE '' END ||
+                 ' FROM read_pandoc_blocks(' || panduck_quote(src::VARCHAR) || ')'
 
         -- LIST-producing branches: these unpack BY NAME.
         -- PDF delegates to read_pdf_blocks, which is where `pages` actually means
@@ -3008,6 +3120,7 @@ SELECT * FROM query(panduck_wrap_expand(
         WHEN panduck_resolved_format(src::VARCHAR, format) = 'zim_article'
             THEN CASE WHEN panduck_ensure_extension('zim') AND panduck_ensure_extension('webbed')
                  THEN 'SELECT ' || panduck_block_cols() ||
+                      CASE WHEN filename THEN ', ' || panduck_quote(src::VARCHAR) || ' AS filename' ELSE '' END ||
                       ' FROM (SELECT unnest(html_to_duck_blocks(zim_get_content(' ||
                       panduck_quote(substr(src::VARCHAR, 7, position('.zim' IN src::VARCHAR) - 3)) || ', ' ||
                       panduck_quote(substr(src::VARCHAR, position('.zim' IN src::VARCHAR) + 5)) ||
@@ -3073,6 +3186,7 @@ SELECT * FROM query(panduck_wrap_expand(
              OR panduck_resolved_format(src::VARCHAR, format) = 'code'
             THEN CASE WHEN panduck_ensure_extension('sitting_duck')
              THEN 'SELECT ' || panduck_block_cols() ||
+                  CASE WHEN filename THEN ', ' || panduck_quote(src::VARCHAR) || ' AS filename' ELSE '' END ||
                   ' FROM (SELECT block AS b FROM ast_to_blocks(' || panduck_quote(src::VARCHAR) || '))'
              ELSE error('panduck: no reader for ' || coalesce(src::VARCHAR, '<NULL>') ||
                         ' and sitting_duck (the fallback) is not installed') END
@@ -3097,7 +3211,9 @@ SELECT * FROM query(panduck_wrap_expand(
         WHEN nullif(format, 'auto') IS NOT NULL AND panduck_reader_function_for_format(format) IS NOT NULL
             THEN CASE WHEN panduck_reader_extension_for_format(format) IS NULL
                       OR panduck_ensure_extension(panduck_reader_extension_for_format(format))
-                 THEN 'SELECT * FROM ' || panduck_reader_function_for_format(format) || '(' ||
+                 THEN 'SELECT *' ||
+                      CASE WHEN filename THEN ', ' || panduck_quote(src::VARCHAR) || ' AS filename' ELSE '' END ||
+                      ' FROM ' || panduck_reader_function_for_format(format) || '(' ||
                       panduck_quote(src::VARCHAR) || ')'
                  ELSE error('panduck: ' || src::VARCHAR || ' needs the ' ||
                             panduck_reader_extension_for_format(format) || ' extension') END
@@ -3632,7 +3748,8 @@ void RegisterReaderRegistry(ExtensionLoader &loader) {
 	for (auto *tm :
 	     {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO, &READ_PDF_BLOCKS_IMPL_MACRO,
 	      &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO, &DOC_SEARCH_SECTIONS_MACRO,
-	      &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO, &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO}) {
+	      &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO, &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO,
+	      &DOC_LINKS_MACRO, &DOC_IMAGES_MACRO, &DOC_CODE_BLOCKS_MACRO}) {
 		auto info = DefaultTableFunctionGenerator::CreateTableMacroInfo(*tm);
 		loader.RegisterFunction(*info);
 	}

@@ -182,6 +182,10 @@ string ReadDocSql(const string &path, const string &format) {
 	return "read_panduck_doc(" + Quote(path) + ", format := " + Quote(format) + ")";
 }
 
+string DocFnSql(const string &fn, const string &path, const string &format) {
+	return fn + "(" + Quote(path) + ", format := " + Quote(format) + ")";
+}
+
 //! IDENTIFY: one read of the blocks, on a fresh Connection to the same database. This is
 //! identifying, not running: the table views' names depend on how many tables there are
 //! and on their titles, so it must happen at ATTACH.

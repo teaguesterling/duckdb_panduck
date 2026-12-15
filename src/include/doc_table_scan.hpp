@@ -42,6 +42,8 @@ string ParseFormat(const string &raw);
 string ResolveDocPath(ClientContext &context, string path);
 //! `read_panduck_doc(<path>, format := <format>)`, for embedding in SQL.
 string ReadDocSql(const string &path, const string &format);
+//! `fn`(path, format := format), for a view that selects from a doc_* macro (doc_links, ...).
+string DocFnSql(const string &fn, const string &path, const string &format);
 //! One read of the blocks, on a fresh Connection to `instance`. Real tables and embedded
 //! data in one sequence, in document order, numbered from 1.
 vector<FoundTable> IdentifyTables(ClientContext &context, DatabaseInstance &instance, const string &path,

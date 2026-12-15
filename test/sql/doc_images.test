@@ -1,0 +1,83 @@
+# name: test/sql/doc_images.test
+# description: doc_images over a path, a glob or a list: alt text, address, title, errors
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. doc_images answers "which images does this document hold, and what do they say".
+# `alt_text` is the image row's content, else its `alt` attribute: html fills both, rst
+# fills the content from the attribute. The ATTACH `images` view calls it.
+# ---------------------------------------------------------------------------
+
+# WHY: column names, order and types are the contract.
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_images('test/fixtures/constructs.rst'));
+----
+filename	VARCHAR
+alt_text	VARCHAR
+url	VARCHAR
+title	VARCHAR
+element_order	INTEGER
+
+# WHY: rst gives alt text and an address.
+query IIIII
+SELECT * FROM doc_images('test/fixtures/constructs.rst');
+----
+test/fixtures/constructs.rst	A caption	pic.png	NULL	36
+
+# WHY: docx and odt hold an image row with an address from the package. The alt text is
+# not read by those readers today (a reader gap, not tested here), so only the address
+# and the order are pinned.
+query II
+SELECT url, element_order FROM doc_images('test/fixtures/constructs.docx');
+----
+media/rId21.png	35
+
+query II
+SELECT url, element_order FROM doc_images('test/fixtures/constructs.odt');
+----
+Pictures/0.png	35
+
+# WHY: a document with no image gives no rows.
+query I
+SELECT count(*) FROM doc_images('test/fixtures/attach_names.rst');
+----
+0
+
+# WHY: a glob gives the rows of every match, ordered by filename. The pattern takes the
+# docx, odt and rst only: the html and md matches need their extensions loaded.
+query IIII
+SELECT filename, alt_text, url, element_order FROM doc_images('test/fixtures/constructs.[dor]*');
+----
+test/fixtures/constructs.docx	NULL	media/rId21.png	35
+test/fixtures/constructs.odt	NULL	Pictures/0.png	35
+test/fixtures/constructs.rst	A caption	pic.png	36
+
+query II
+SELECT filename, element_order FROM doc_images(['test/fixtures/constructs.rst', 'test/fixtures/constructs.docx']);
+----
+test/fixtures/constructs.docx	35
+test/fixtures/constructs.rst	36
+
+# WHY: a path with a quote reaches the reader as one path.
+query II
+SELECT filename, url FROM doc_images('test/fixtures/it''s.docx');
+----
+test/fixtures/it's.docx	media/rId21.png
+
+# WHY: errors name the cause.
+statement error
+SELECT * FROM doc_images('test/fixtures/nope.rst');
+----
+file not found
+
+statement error
+SELECT * FROM doc_images('test/fixtures/zzz*.rst');
+----
+no files matched
+
+statement error
+SELECT * FROM doc_images(['test/fixtures/constructs.odt', 'test/fixtures/two_pages.pdf']);
+----
+cannot be read in a multi-document call yet

@@ -1,0 +1,90 @@
+# name: test/sql/doc_filename.test
+# description: filename := true on the sources that build their own SQL (yaml, toml), and the default call pinned
+# group: [sql]
+
+#
+# WHY THIS FILE EXISTS. `filename := true` is the provenance column: it is what lets a
+# caller read many files and still tell them apart. A function over many files rests on
+# it, so it has to work for every source a single call can read -- not only for the ones
+# that happen to go through the generic branch.
+#
+# yaml and toml build their SQL by hand, and dispatch refused `filename` for them, with
+# "filename is not supported for yaml", even for ONE file. The refusal was written to stop
+# a parameter that was accepted and silently ignored. It was right for the sources that
+# cannot project the column, and wrong for these two, which can.
+
+require panduck
+
+#
+# ---------------------------------------------------------------------------------------
+# yaml and toml: one file, filename := true. Both raised before the fix.
+# ---------------------------------------------------------------------------------------
+#
+
+# WHY: the column must be there, and LAST. duck_block spec 6.4 keys the 8-field form on
+# the exact type with filename after the canonical seven; a consumer reads by index.
+query I
+SELECT list(column_name) = ['kind', 'element_type', 'content', 'level', 'encoding', 'attributes', 'element_order', 'filename']
+FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/config.yaml', filename := true));
+----
+true
+
+query I
+SELECT list(column_name) = ['kind', 'element_type', 'content', 'level', 'encoding', 'attributes', 'element_order', 'filename']
+FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/config.toml', filename := true));
+----
+true
+
+# WHY: a column that is present but wrong is worse than one that is missing. The value is
+# the path the caller passed, the same as the generic branch gives.
+query II
+SELECT count(*), min(filename) FROM read_panduck_doc('test/fixtures/config.yaml', filename := true);
+----
+1	test/fixtures/config.yaml
+
+query II
+SELECT count(*), min(filename) FROM read_panduck_doc('test/fixtures/config.toml', filename := true);
+----
+1	test/fixtures/config.toml
+
+#
+# ---------------------------------------------------------------------------------------
+# THE DEFAULT IS UNCHANGED. The compatibility half: a call without `filename` returns the
+# same columns and rows as before the fix.
+# ---------------------------------------------------------------------------------------
+#
+
+# WHY: seven columns, no filename, and one metadata row whose encoding names the syntax.
+query IIIIII
+SELECT kind, element_type, level, encoding, attributes['role'], element_order
+FROM read_panduck_doc('test/fixtures/config.yaml');
+----
+block	metadata	1	yaml	document	0
+
+query IIIIII
+SELECT kind, element_type, level, encoding, attributes['role'], element_order
+FROM read_panduck_doc('test/fixtures/config.toml');
+----
+block	metadata	1	toml	document	0
+
+query I
+SELECT list(column_name) = ['kind', 'element_type', 'content', 'level', 'encoding', 'attributes', 'element_order']
+FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/config.yaml', filename := false));
+----
+true
+
+# The row count of a plain markdown-free source in the generic branch, with and without
+# the column: filename adds a column and never a row.
+query II
+SELECT (SELECT count(*) FROM read_panduck_doc('test/fixtures/handwritten.rst')),
+       (SELECT count(*) FROM read_panduck_doc('test/fixtures/handwritten.rst', filename := true));
+----
+17	17
+
+# WHY: the refusal stays for the sources that still cannot project the column. Removing it
+# for yaml and toml must not remove it for pandoc's own AST, which would then accept the
+# parameter and silently ignore it -- the defect the refusal was written against.
+statement error
+SELECT * FROM read_panduck_doc('test/fixtures/handwritten.rst', format := 'pandoc', filename := true);
+----
+filename is not supported

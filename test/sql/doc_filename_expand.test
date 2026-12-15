@@ -1,0 +1,55 @@
+# name: test/sql/doc_filename_expand.test
+# description: filename := true together with expand_embedded := true keeps the column, per file
+# group: [sql]
+
+#
+# WHY THIS FILE IS ENV-GATED: expansion needs the markdown community extension, which a CI
+# runner cannot download. Same trade, same wording as expand_embedded_markdown.test.
+# `make check-expand` sets the variable.
+#
+# THE DEFECT. With both parameters set, the `filename` column silently disappeared: the
+# expander rebuilds each block from the canonical seven fields, so the eighth was dropped
+# with no error. A caller who asked for provenance got rows without it. And a call over
+# several files fed ALL their blocks to one expansion, so element_order ran on across
+# files instead of restarting in each.
+
+require-env PANDUCK_TEST_EXPAND
+
+require panduck
+
+# WHY: the column must survive, last, for a notebook (the case #39 was about) ...
+query I
+SELECT list(column_name)[8] = 'filename' AND len(list(column_name)) = 8
+FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/notebook.ipynb', expand_embedded := true, filename := true));
+----
+true
+
+# ... and for markdown.
+query I
+SELECT list(column_name)[8] = 'filename' AND len(list(column_name)) = 8
+FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/embedded_data.md', expand_embedded := true, filename := true));
+----
+true
+
+# WHY: adding the column must not change which rows expansion returns.
+query I
+SELECT (SELECT count(*) FROM read_panduck_doc('test/fixtures/notebook.ipynb', expand_embedded := true, filename := true))
+     = (SELECT count(*) FROM read_panduck_doc('test/fixtures/notebook.ipynb', expand_embedded := true));
+----
+true
+
+query I
+SELECT (SELECT count(*) FROM read_panduck_doc('test/fixtures/embedded_data.md', expand_embedded := true, filename := true))
+     = (SELECT count(*) FROM read_panduck_doc('test/fixtures/embedded_data.md', expand_embedded := true));
+----
+true
+
+# WHY: two files. Each row carries ITS file, and each file keeps the rows it has alone.
+query III
+SELECT filename, count(*), min(element_order)
+FROM read_panduck_doc(['test/fixtures/notebook.ipynb', 'test/fixtures/nested_headings.ipynb'],
+                      expand_embedded := true, filename := true)
+GROUP BY filename ORDER BY filename;
+----
+test/fixtures/nested_headings.ipynb	7	0
+test/fixtures/notebook.ipynb	22	0

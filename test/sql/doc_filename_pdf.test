@@ -1,0 +1,22 @@
+# name: test/sql/doc_filename_pdf.test
+# description: filename := true on one pdf
+# group: [sql]
+
+# ENV-GATED like pdf_reader.test: the pdf community extension cannot be installed on every
+# CI job. `make check-pdf` sets the variable.
+#
+# WHY: a single pdf with filename := true must return the column, as the generic branch does.
+require-env PANDUCK_TEST_PDF
+
+require panduck
+
+statement ok
+INSTALL pdf FROM community;
+
+statement ok
+LOAD pdf;
+
+query II
+SELECT count(*), min(filename) FROM read_panduck_doc('test/fixtures/two_pages.pdf', filename := true);
+----
+45	test/fixtures/two_pages.pdf

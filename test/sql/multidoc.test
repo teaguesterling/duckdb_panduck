@@ -807,15 +807,19 @@ cannot use NULL as argument for "format"
 # panduck_read_arms_opt) and the pdf branch actually PROJECT the provenance column, so every
 # other branch ACCEPTED filename := true and silently returned seven columns.
 # ---------------------------------------------------------------------------
-statement error
-SELECT count(*) FROM read_panduck_doc('test/fixtures/config.toml', filename := true);
+# toml and yaml were refused here, as the remedy for accepting the parameter and returning
+# seven columns. The remedy was to project the column instead, and the branches now do:
+# the call returns the eighth column, last, so the intent -- no silent seven -- still holds.
+# The assertions for both live in doc_filename.test.
+query I
+SELECT count(*) FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/config.toml', filename := true));
 ----
-filename is not supported for toml
+8
 
-statement error
-SELECT count(*) FROM read_panduck_doc('test/fixtures/config.yaml', filename := true);
+query I
+SELECT count(*) FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/config.yaml', filename := true));
 ----
-filename is not supported for yaml
+8
 
 statement error
 SELECT count(*) FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc', filename := true);

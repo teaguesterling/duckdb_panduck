@@ -2622,7 +2622,8 @@ FROM (SELECT * FROM v UNION ALL SELECT * FROM y)
 ORDER BY filename, element_order, ln
 )SQL"};
 
-//! doc_stats -- one row per file, also for a file with no links or no text. All counts are
+//! doc_stats -- one row per file, also for a file with no blocks (the row comes from the
+//! expanded source list, not from the rows of the reader). All counts are
 //! BIGINT. `text_word_count` counts the words of the TEXT, not of the source: the same
 //! words duck_blocks_to_text gives (it was equal on 12 of 14 formats of one fixture; ipynb and
 //! yaml differ). Headings, paragraphs, code, table cells and image alt text count; the
@@ -2637,7 +2638,7 @@ const DefaultTableMacro DOC_STATS_MACRO = {DEFAULT_SCHEMA,
                                            {{"format", "'auto'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
                                            R"SQL(
 WITH b AS (
-    SELECT filename, element_order, element_type, kind, content,
+    SELECT filename, element_order, element_type, kind, encoding, content,
            last_value(CASE WHEN kind <> 'inline' THEN element_order END IGNORE NULLS) OVER w AS bo,
            last_value(CASE WHEN kind <> 'inline' THEN kind END IGNORE NULLS) OVER w AS bk
     FROM query(panduck_doc_once_sql(src, format, expand_embedded))
@@ -2646,21 +2647,22 @@ WITH b AS (
 w AS (
     SELECT filename, bo,
            len(list_filter(string_split_regex(trim(string_agg(
-               CASE WHEN element_type = 'table'
-                    THEN ' ' || regexp_replace(content, '"(headers|rows)":|[\[\]{}",]', ' ', 'g') || ' '
+               CASE WHEN element_type = 'table' AND encoding = 'json'
+                    THEN chr(10) || panduck_table_cells(content) || chr(10)
                     ELSE content END, '' ORDER BY element_order)), '\s+'), lambda x: x <> '')) AS n
     FROM b
     WHERE content IS NOT NULL AND element_type NOT IN ('metadata', 'raw') AND bk IS DISTINCT FROM 'value'
     GROUP BY filename, bo
 ),
+f AS (SELECT unnest(list_distinct(panduck_source_list(src))) AS filename),
 c AS (
-    SELECT filename, count(*) AS block_count,
-           sum((element_type = 'heading')::INT) AS heading_count,
-           sum((element_type = 'code' AND kind = 'block')::INT) AS code_block_count,
-           sum((element_type = 'link')::INT) AS link_count,
-           sum((element_type = 'image')::INT) AS image_count,
-           sum((element_type = 'table')::INT) AS table_count
-    FROM b GROUP BY filename
+    SELECT f.filename, count(b.element_order) AS block_count,
+           coalesce(sum((b.element_type = 'heading')::INT), 0) AS heading_count,
+           coalesce(sum((b.element_type = 'code' AND b.kind = 'block')::INT), 0) AS code_block_count,
+           coalesce(sum((b.element_type = 'link')::INT), 0) AS link_count,
+           coalesce(sum((b.element_type = 'image')::INT), 0) AS image_count,
+           coalesce(sum((b.element_type = 'table')::INT), 0) AS table_count
+    FROM f LEFT JOIN b USING (filename) GROUP BY f.filename
 ),
 x AS (SELECT filename, sum(n) AS n FROM w GROUP BY filename)
 SELECT c.filename, c.block_count::BIGINT AS block_count, c.heading_count::BIGINT AS heading_count,

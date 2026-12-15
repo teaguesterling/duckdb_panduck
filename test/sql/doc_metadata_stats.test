@@ -201,3 +201,23 @@ query I
 SELECT text_word_count FROM doc_stats('test/fixtures/metadata_cells.rst');
 ----
 11
+
+# WHY (F6): panduck_table_cells gives the text of each cell on its own line, so two cells
+# never join into one word. A JSON escape is decoded (`\"`, `\\`, `\t`), a comma or a bracket
+# in a cell is text, and a NULL, a nested array and an empty cell give no line. Words: h, two
+# for `\ x`, a and b (a tab splits), two for `"rows": x`, and 5: 8.
+query II
+SELECT len(list_filter(string_split_regex(panduck_table_cells(c), '\s+'), lambda x: x <> '')),
+       len(string_split(rtrim(panduck_table_cells(c), chr(10)), chr(10)))
+FROM (SELECT '{"headers":["h"],"rows":[["\\ x","a\tb","\"rows\": x",null,5,["n"],""]]}' AS c);
+----
+8	5
+
+# WHY (F6): NULL gives NULL. Content that is not a table (malformed text, JSON of another
+# shape, a table whose headers are not an array) is returned as it came and counts as plain
+# text. A table with no cells gives ''. Nothing throws.
+query IIIII
+SELECT panduck_table_cells(NULL) IS NULL, panduck_table_cells('not json'), panduck_table_cells('[1]'),
+       panduck_table_cells('{"headers":"x"}'), panduck_table_cells('{"headers":[],"rows":[]}') = '';
+----
+true	not json	[1]	{"headers":"x"}	true

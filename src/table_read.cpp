@@ -7,6 +7,7 @@
 #include "duckdb/common/operator/cast_operators.hpp"
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/function/table_function.hpp"
+#include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
 #include "duckdb/parser/parsed_data/create_table_function_info.hpp"
 #include "yyjson.hpp"
 
@@ -294,6 +295,47 @@ void TableReadScan(ClientContext &, TableFunctionInput &data, DataChunk &output)
 	CompatSetOutputCardinality(output, count);
 }
 
+// panduck_table_cells(content): the text of every header and row cell of a table block,
+// one cell per line. Taken by doc_stats so that it counts the words of each cell, not of
+// the JSON text. A cell is read as CellText reads it (a NULL, a nested array or object and
+// an empty cell give no line). NULL in gives NULL out. Content that is not a table
+// ({"headers": [...], ...} with "headers" an array) is returned as it came: it counts as
+// plain text, and nothing here throws.
+void TableCellsFun(DataChunk &args, ExpressionState &state, Vector &result) {
+	UnaryExecutor::Execute<string_t, string_t>(args.data[0], result, args.size(), [&](string_t in) {
+		DocGuard guard {yyjson_read(in.GetData(), in.GetSize(), YYJSON_READ_NUMBER_AS_RAW)};
+		yyjson_val *root = guard.doc ? yyjson_doc_get_root(guard.doc) : nullptr;
+		yyjson_val *headers_v = yyjson_is_obj(root) ? yyjson_obj_get(root, "headers") : nullptr;
+		if (!yyjson_is_arr(headers_v)) {
+			return StringVector::AddString(result, in);
+		}
+		string out;
+		auto add = [&](yyjson_val *cell) {
+			string text;
+			if (CellText(cell, text)) {
+				out += text;
+				out += '\n';
+			}
+		};
+		for (auto cell : Elements(headers_v)) {
+			add(cell);
+		}
+		yyjson_val *rows_v = yyjson_obj_get(root, "rows");
+		if (yyjson_is_arr(rows_v)) {
+			size_t idx, max;
+			yyjson_val *row;
+			yyjson_arr_foreach(rows_v, idx, max, row) {
+				if (yyjson_is_arr(row)) {
+					for (auto cell : Elements(row)) {
+						add(cell);
+					}
+				}
+			}
+		}
+		return StringVector::AddString(result, out);
+	});
+}
+
 } // namespace
 
 void RegisterTableReadFunctions(ExtensionLoader &loader) {
@@ -311,6 +353,20 @@ void RegisterTableReadFunctions(ExtensionLoader &loader) {
 	desc.categories = {"panduck"};
 	info.descriptions.push_back(desc);
 	loader.RegisterFunction(std::move(info));
+	{
+		ScalarFunction cells("panduck_table_cells", {LogicalType::VARCHAR}, LogicalType::VARCHAR, TableCellsFun);
+		CreateScalarFunctionInfo cinfo(std::move(cells));
+		cinfo.on_conflict = OnCreateConflict::ALTER_ON_CONFLICT;
+		FunctionDescription cdesc;
+		cdesc.parameter_names = {"content"};
+		cdesc.description =
+		    "The text of every header and row cell of a table block's content, one cell per line. NULL gives NULL; "
+		    "content that is not a table is returned as it is.";
+		cdesc.examples = {"panduck_table_cells('{\"headers\":[\"a\"],\"rows\":[[\"b c\"]]}')"};
+		cdesc.categories = {"panduck"};
+		cinfo.descriptions.push_back(cdesc);
+		loader.RegisterFunction(std::move(cinfo));
+	}
 }
 
 } // namespace panduck

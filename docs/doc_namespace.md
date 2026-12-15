@@ -395,6 +395,62 @@ SELECT element_order, content FROM doc_section_blocks((SELECT blocks[5:9] FROM d
 
 An empty or `NULL` list returns no rows. A miss returns no rows, as for the path forms.
 
+## `doc_links(src)`, `doc_images(src)` and `doc_code_blocks(src)`
+
+**What a document links to, shows and quotes.** Each takes a path, a glob or a list, and
+`format := 'auto'` and `expand_embedded := false` as `doc_toc` does. Each reads with
+`read_panduck_doc(..., filename := true)`, so `filename` is the first column and the result
+is ordered by `filename`, then `element_order`. The ATTACH `links`, `images` and `code` views
+call them ([attach.md](attach.md)), so the logic exists once.
+
+| Function | Columns |
+|---|---|
+| `doc_links` | `filename, text, url, title, element_order` |
+| `doc_images` | `filename, alt_text, url, title, element_order` |
+| `doc_code_blocks` | `filename, language, code, element_order, section` |
+
+```
+SELECT * FROM doc_links('test/fixtures/links_nested.tex');
+```
+
+| filename | text | url | title | element_order |
+|---|---|---|---|--:|
+| test/fixtures/links_nested.tex | bold link | https://example.com/u1 | NULL | 3 |
+| test/fixtures/links_nested.tex | plain | https://example.com/u2 | NULL | 7 |
+| test/fixtures/links_nested.tex | bold and italic and code | https://example.com/u3 | NULL | 10 |
+
+```
+SELECT * FROM doc_images('test/fixtures/constructs.rst');
+```
+
+| filename | alt_text | url | title | element_order |
+|---|---|---|---|--:|
+| test/fixtures/constructs.rst | A caption | pic.png | NULL | 36 |
+
+```
+SELECT filename, language, replace(code, chr(10), '|') AS code, element_order, section
+FROM doc_code_blocks('test/fixtures/constructs.rst');
+```
+
+| filename | language | code | element_order | section |
+|---|---|---|--:|---|
+| test/fixtures/constructs.rst | python | def hello():\|return 1 | 31 | Heading Three |
+| test/fixtures/constructs.rst | NULL | an indented code block | 32 | Heading Three |
+
+- **Link text with inline formatting.** For `[**bold** link](u)` and `<a><b>bold</b> link</a>`,
+  the `link` row has NULL content and the words sit in the rows under it. `text` is the link's
+  own content when it has some, else the text of the rows under it, in order. An image inside
+  a link adds no words and is not a second link. A link with no words has NULL `text`.
+- **`alt_text`** is the image row's content, else its `alt` attribute.
+- **`language`** is the `language` attribute only. docx marks code with the class
+  `source-code`, a style name, so its `language` is NULL.
+- **Blocks only.** An inline code run is not a row of `doc_code_blocks`.
+- **`section`** is the content of the nearest heading above the block, NULL before the first
+  heading. A reader that gives a heading with inline formatting no content (html does)
+  gives its code blocks a NULL `section`.
+- A document with nothing to list gives no rows. A missing file, a glob with no match and a
+  pdf, yaml or toml file in a many-file call fail, as for `read_panduck_doc`.
+
 ## `doc_reader(src, format := 'auto')` and `doc_reader_blocks(blocks)`
 
 **Reading mode: the page without its named chrome** (duckeye ask 5). It is taken from

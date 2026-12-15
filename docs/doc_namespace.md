@@ -497,6 +497,12 @@ SELECT * FROM doc_stats(['test/fixtures/metadata_stats.tex', 'test/fixtures/meta
   gives one row, `author` with the value `''`. The keys under it (`name`, `affiliations`) are
   not rows. A list stays text: `tags: [a, b]` has the value `[a, b]`.
 - A document with no keys gives no rows for `doc_metadata`.
+- **Limits of the YAML arm.** It reads YAML text only. TOML (`+++` frontmatter, a `.toml`
+  file) and JSON frontmatter give no rows, as the ATTACH `metadata` view did before. A block
+  scalar (`key: |` or `>`) gives the marker as its value, not its text. A trailing comment
+  (`key: v # c`) and an anchor (`&a v`) stay in the value. Nested keys are not split. An empty
+  value is `''` for yaml and NULL for html and tex. A line `key:value` with no space after
+  the colon is not a pair.
 - **`doc_stats` gives one row per file**, also for a file with no links or no text (the
   counts are 0, `text_word_count` is 0). All counts are BIGINT. `block_count` counts every
   row of the document, inline rows included. `code_block_count` counts blocks only.

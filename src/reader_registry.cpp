@@ -2558,9 +2558,11 @@ ORDER BY b.filename, b.element_order
 //! doc_metadata -- the keys a document carries: one row per key, `filename` first.
 //! Two arms, because readers keep keys in two shapes.
 //!  1. VALUE ROWS (html, epub, docx, odt, org, tex): a `value` row with a `key` attribute.
-//!     The value is the row's own content, else the text of the inline rows under it (one
-//!     level deeper, up to the next row at the same or a lower level: three window passes,
-//!     as doc_links does it, and no range self-join).
+//!     The value is the row's own content, else the text of the inline rows under it: those
+//!     whose nearest preceding row is the key row, or a `value` row without a key (the
+//!     `inlines` wrapper that tex and docx put between). One window pass, as doc_stats does it;
+//!     the old rule (rows one level deeper, up to the next row at the same or a lower level)
+//!     held a partition to the end of the document and grew faster than the input.
 //!  2. A `metadata` BLOCK of YAML text (markdown frontmatter, yaml files): the top-level
 //!     `key: value` lines. NESTED KEYS ARE NOT SPLIT: `author:` followed by an indented map
 //!     is one key with an empty value, and the keys under it are not rows. A pair of quotes
@@ -2573,39 +2575,47 @@ const DefaultTableMacro DOC_METADATA_MACRO = {DEFAULT_SCHEMA,
                                               {{"format", "'auto'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
                                               R"SQL(
 WITH b AS (
-    SELECT filename, element_order, element_type, kind, level, content, attributes
+    SELECT filename, element_order, element_type, kind, encoding, content, attributes,
+           last_value(CASE WHEN kind <> 'inline' AND NOT (kind = 'value' AND attributes['key'] IS NULL)
+                           THEN element_order END IGNORE NULLS) OVER w AS bo
     FROM query(panduck_doc_once_sql(src, format, expand_embedded))
-),
-l AS (
-    SELECT *,
-           last_value(CASE WHEN kind = 'value' AND attributes['key'] IS NOT NULL THEN element_order END IGNORE NULLS) OVER w AS c,
-           last_value(CASE WHEN kind = 'value' AND attributes['key'] IS NOT NULL THEN level END IGNORE NULLS) OVER w AS cl
-    FROM b WINDOW w AS (PARTITION BY filename ORDER BY element_order)
-),
-m AS (
-    SELECT *, min(CASE WHEN element_order > c THEN level END)
-                  OVER (PARTITION BY filename, c ORDER BY element_order) AS ml
-    FROM l WHERE c IS NOT NULL
+    WINDOW w AS (PARTITION BY filename ORDER BY element_order)
 ),
 t AS (
-    SELECT filename, c, string_agg(content, '' ORDER BY element_order) AS text
-    FROM m
-    WHERE element_order > c AND ml > cl AND kind = 'inline' AND content IS NOT NULL
-    GROUP BY filename, c
+    SELECT filename, bo, string_agg(content, '' ORDER BY element_order) AS text
+    FROM b
+    WHERE kind = 'inline' AND content IS NOT NULL
+    GROUP BY filename, bo
 ),
 v AS (
-    SELECT m.filename, m.attributes['key'] AS key, coalesce(m.content, t.text) AS value, m.element_order, 0 AS ln
-    FROM m LEFT JOIN t ON t.filename = m.filename AND t.c = m.element_order
-    WHERE m.element_order = m.c AND m.kind = 'value'
+    SELECT b.filename, b.attributes['key'] AS key, coalesce(b.content, t.text) AS value, b.element_order, 0 AS ln
+    FROM b LEFT JOIN t ON t.filename = b.filename AND t.bo = b.element_order
+    WHERE b.kind = 'value' AND b.attributes['key'] IS NOT NULL
 ),
-y AS (
-    SELECT filename, trim(regexp_extract(line, '^([^:#\s][^:]*):', 1)) AS key,
-           trim(regexp_replace(regexp_extract(line, '^[^:]+:\s*(.*)$', 1), '^"(.*)"$|^''(.*)''$', '\1\2')) AS value,
-           element_order, ln
+yl AS (
+    SELECT filename, element_order, ln, rtrim(line, chr(13)) AS line
     FROM (SELECT filename, element_order, unnest(string_split(content, chr(10))) AS line,
                  unnest(generate_series(1, len(string_split(content, chr(10))))) AS ln
-          FROM b WHERE element_type = 'metadata')
-    WHERE regexp_matches(line, '^[A-Za-z_][^:]*:')
+          FROM b
+          WHERE element_type = 'metadata' AND encoding = 'yaml' AND NOT regexp_matches(content, '^\s*[{\[]'))
+    WHERE NOT regexp_matches(line, '^(-(\s|$)|---|\.\.\.)')
+),
+yk AS (
+    SELECT filename, element_order, ln,
+           CASE WHEN regexp_matches(line, '^"((?:[^"\\]|\\.)*)"[ \t]*:(?:[ \t]+(.*))?$')
+                THEN regexp_extract(line, '^"((?:[^"\\]|\\.)*)"[ \t]*:(?:[ \t]+(.*))?$', ['k', 'v'])
+                WHEN regexp_matches(line, '^''((?:[^'']|'''')*)''[ \t]*:(?:[ \t]+(.*))?$')
+                THEN regexp_extract(line, '^''((?:[^'']|'''')*)''[ \t]*:(?:[ \t]+(.*))?$', ['k', 'v'])
+                WHEN regexp_matches(line, '^((?:[^\s#''"\[\]{}&*!|>%@`,?\-]|-[^\s\-])[^\n]*?)[ \t]*:(?:[ \t]+(.*))?$')
+                THEN regexp_extract(line, '^((?:[^\s#''"\[\]{}&*!|>%@`,?\-]|-[^\s\-])[^\n]*?)[ \t]*:(?:[ \t]+(.*))?$', ['k', 'v'])
+           END AS kv
+    FROM yl
+),
+y AS (
+    SELECT filename, kv.k AS key,
+           trim(regexp_replace(trim(kv.v), '^"(.*)"$|^''(.*)''$', '\1\2')) AS value,
+           element_order, ln
+    FROM yk WHERE kv IS NOT NULL
 )
 SELECT filename, key, value, element_order
 FROM (SELECT * FROM v UNION ALL SELECT * FROM y)

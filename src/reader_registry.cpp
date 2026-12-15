@@ -2491,11 +2491,13 @@ ORDER BY filename, element_order
 
 //! Code BLOCKS only: an inline code run is not a block. `language` is the `language`
 //! attribute and nothing else: docx gives the class `source-code`, a style name. `section`
-//! is the content of the nearest heading above the block, any level, NULL before the first
-//! heading. A heading with inline formatting has NULL content in some readers, so its code
-//! blocks get a NULL section, as the ATTACH `code` view gave before this function existed.
-//! The struct keeps a NULL title from being skipped: IGNORE NULLS on the bare content would
-//! return an earlier heading's title for a block under a heading with no content.
+//! is the FULL TITLE of the nearest heading above the block, any level, NULL before the
+//! first heading, and it equals the title doc_toc gives that heading. A heading with inline
+//! formatting (`## The **bold** title`, or a link or inline code in it) has NULL content in
+//! some readers, and its words sit in the inline rows under it. So the title is the
+//! heading's own content, else the content of those inline rows, in order. `bo` is the
+//! nearest block row above a row; the inline rows whose `bo` is a heading are its title.
+//! That is two window passes and one join on the heading, and no range self-join.
 const DefaultTableMacro DOC_CODE_BLOCKS_MACRO = {
     DEFAULT_SCHEMA,
     "doc_code_blocks",
@@ -2504,14 +2506,26 @@ const DefaultTableMacro DOC_CODE_BLOCKS_MACRO = {
     R"SQL(
 WITH b AS (
     SELECT filename, element_order, element_type, kind, content, attributes,
-           last_value(CASE WHEN element_type = 'heading' THEN struct_pack(title := content) END IGNORE NULLS)
-               OVER (PARTITION BY filename ORDER BY element_order) AS h
+           last_value(CASE WHEN kind = 'block' THEN element_order END IGNORE NULLS)
+               OVER w AS bo,
+           last_value(CASE WHEN element_type = 'heading' AND kind = 'block' THEN element_order END IGNORE NULLS)
+               OVER w AS ho
     FROM read_panduck_doc(src, format := format, filename := true, expand_embedded := expand_embedded)
+    WINDOW w AS (PARTITION BY filename ORDER BY element_order)
+),
+t AS (
+    SELECT filename, bo AS ho, string_agg(content, '' ORDER BY element_order) AS words
+    FROM b
+    WHERE kind = 'inline' AND content IS NOT NULL
+    GROUP BY filename, bo
 )
-SELECT filename, attributes['language'] AS language, content AS code, element_order, h.title AS section
+SELECT b.filename, b.attributes['language'] AS language, b.content AS code, b.element_order,
+       coalesce(h.content, nullif(t.words, '')) AS section
 FROM b
-WHERE element_type = 'code' AND kind = 'block'
-ORDER BY filename, element_order
+LEFT JOIN b h ON h.filename = b.filename AND h.element_order = b.ho
+LEFT JOIN t ON t.filename = b.filename AND t.ho = b.ho
+WHERE b.element_type = 'code' AND b.kind = 'block'
+ORDER BY b.filename, b.element_order
 )SQL"};
 
 //! doc_reader -- READING MODE: the page without its named chrome (duckeye ask 5).

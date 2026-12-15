@@ -51,7 +51,8 @@ Invalid Input Error: csv: unterminated quote in record 2
 `url`, `alt` is its `alt_text`, and `content` is its `code`. `images.alt` is the text the
 reader gives: `A caption` for rst, and NULL for docx and odt, which do not read it yet. `title` is
 NULL where the reader gives no title. `links.text` is the words of the link, including words
-inside bold or italic runs.
+inside bold or italic runs. `code.section` is the full title of the heading above the block, as
+`doc_toc` gives it, also for a heading with inline formatting (it was NULL there before).
 
 ## Options
 

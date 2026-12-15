@@ -1369,7 +1369,7 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      "       ELSE '[' || array_to_string(list_transform(list_sort(list_distinct(panduck_source_list(src))), "
      "                   lambda p: panduck_quote(p)), ', ') || ']' END || "
      "  ', format := ' || panduck_quote(format) || "
-     "  ', filename := true, expand_embedded := ' || expand_embedded::VARCHAR || ')'"},
+     "  ', filename := true, expand_embedded := ' || coalesce(expand_embedded, false)::VARCHAR || ')'"},
 
     // Build the UNION ALL that dispatch runs. One arm per path, joined in list
     // order.

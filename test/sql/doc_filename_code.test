@@ -1,0 +1,35 @@
+# name: test/sql/doc_filename_code.test
+# description: filename := true on one source file read by the code fallback (sitting_duck)
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY A FILE OF ITS OWN. The code fallback reads through sitting_duck, a community
+# extension, so this needs the INSTALL; a local build whose version has none skips the file.
+# The other branches of `filename := true` on one file are in doc_filename_single.test.
+# ---------------------------------------------------------------------------
+
+statement ok
+INSTALL sitting_duck FROM community;
+
+statement ok
+LOAD sitting_duck;
+
+# eight columns, filename last
+query I
+SELECT list(column_name)[-1] FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/make_wrappers.py', filename := true));
+----
+filename
+
+query I
+SELECT list(DISTINCT filename) FROM read_panduck_doc('test/fixtures/make_wrappers.py', filename := true);
+----
+[test/fixtures/make_wrappers.py]
+
+# the column adds no row
+query I
+SELECT (SELECT count(*) FROM read_panduck_doc('test/fixtures/make_wrappers.py'))
+     = (SELECT count(*) FROM read_panduck_doc('test/fixtures/make_wrappers.py', filename := true));
+----
+true

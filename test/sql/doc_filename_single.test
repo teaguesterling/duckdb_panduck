@@ -45,38 +45,38 @@ test/fixtures/constructs_docx_no_ext
 
 # the doc_* functions on that file
 query I
-SELECT count(*) >= 0 FROM doc_links('test/fixtures/constructs_docx_no_ext', format := 'docx');
+SELECT count(*) FROM doc_links('test/fixtures/constructs_docx_no_ext', format := 'docx');
 ----
-true
+1
 
 query I
-SELECT count(*) >= 0 FROM doc_images('test/fixtures/constructs_docx_no_ext', format := 'docx');
+SELECT count(*) FROM doc_images('test/fixtures/constructs_docx_no_ext', format := 'docx');
 ----
-true
+1
 
 query I
-SELECT count(*) >= 0 FROM doc_code_blocks('test/fixtures/constructs_docx_no_ext', format := 'docx');
+SELECT count(*) FROM doc_code_blocks('test/fixtures/constructs_docx_no_ext', format := 'docx');
 ----
-true
+1
 
 # the released ATTACH use, with FORMAT, and every view: listing columns runs them all
 statement ok
 ATTACH 'test/fixtures/constructs_docx_no_ext' AS nx (TYPE panduck, FORMAT 'docx');
 
 query I
-SELECT count(*) >= 0 FROM nx.links;
+SELECT count(*) FROM nx.links;
 ----
-true
+1
 
 query I
-SELECT count(*) >= 0 FROM nx.images;
+SELECT count(*) FROM nx.images;
 ----
-true
+1
 
 query I
-SELECT count(*) >= 0 FROM nx.code;
+SELECT count(*) FROM nx.code;
 ----
-true
+1
 
 query I
 SELECT count(*) > 0 FROM duckdb_columns() WHERE database_name = 'nx';

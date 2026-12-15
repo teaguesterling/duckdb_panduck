@@ -93,3 +93,16 @@ query I
 SELECT list(section ORDER BY element_order) FROM doc_code_blocks('test/fixtures/code_before_heading.md');
 ----
 [NULL, After]
+
+# a block under an empty heading has the section '' (as doc_toc gives), not NULL
+query II
+SELECT code, section FROM doc_code_blocks('test/fixtures/code_empty_heading.md') ORDER BY element_order;
+----
+a=1	First
+b=2	(empty)
+
+# a file listed twice is read once: the sections are not interleaved
+query I
+SELECT list(section ORDER BY element_order) FROM doc_code_blocks(['test/fixtures/code_section.html', 'test/fixtures/code_section.html']);
+----
+[Plain, The bold title, A link and code here]

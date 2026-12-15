@@ -120,8 +120,7 @@ SELECT * FROM doc_links(['test/fixtures/constructs.odt', 'test/fixtures/two_page
 cannot be read in a multi-document call yet
 
 # WHY: `format` passes through to the read. (An extensionless file read with an explicit
-# format and filename := true is refused by the reader today; that is a reader gap, not
-# pinned here.)
+# format and filename := true works too: doc_filename_single.test pins that.)
 query I
 SELECT count(*) FROM doc_links('test/fixtures/constructs.rst', format := 'rst');
 ----

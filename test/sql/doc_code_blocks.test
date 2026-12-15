@@ -94,3 +94,12 @@ statement error
 SELECT * FROM doc_code_blocks(['test/fixtures/constructs.odt', 'test/fixtures/two_pages.pdf']);
 ----
 cannot be read in a multi-document call yet
+
+# WHY: a block under an empty heading has the section '' (the title doc_toc gives that
+# heading), not NULL. NULL means only "before the first heading". The block under the
+# empty heading does not take the earlier heading's title either.
+query II
+SELECT code, section FROM doc_code_blocks('test/fixtures/code_empty_heading.textile') ORDER BY element_order;
+----
+a = 1	First
+b = 2	(empty)

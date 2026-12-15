@@ -46,13 +46,18 @@ SELECT * FROM r.table_4;
 Invalid Input Error: csv: unterminated quote in record 2
 ```
 
-`code`, `links` and `images` call `doc_code_blocks`, `doc_links` and `doc_images`
-([doc_namespace.md](doc_namespace.md)) and keep their column names: `address` is the function's
+`code`, `links`, `images` and `metadata` call `doc_code_blocks`, `doc_links`, `doc_images` and
+`doc_metadata` ([doc_namespace.md](doc_namespace.md)) and keep their column names: `address` is the function's
 `url`, `alt` is its `alt_text`, and `content` is its `code`. `images.alt` is the text the
 reader gives: `A caption` for rst, and NULL for docx and odt, which do not read it yet. `title` is
 NULL where the reader gives no title. `links.text` is the words of the link, including words
 inside bold or italic runs. `code.section` is the full title of the heading above the block, as
 `doc_toc` gives it, also for a heading with inline formatting (it was NULL there before).
+
+`metadata` has one row per key. Markdown frontmatter and yaml files now give their top-level
+keys (they gave no rows), and html gives the value of each key (it was NULL). Other formats give
+the same rows as before. A nested yaml key is not split: `author:` with a map under it is one row
+with an empty value.
 
 ## Options
 

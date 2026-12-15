@@ -458,6 +458,57 @@ FROM doc_code_blocks('test/fixtures/constructs.rst');
 - A document with nothing to list gives no rows. A missing file, a glob with no match and a
   pdf, yaml or toml file in a many-file call fail, as for `read_panduck_doc`.
 
+## `doc_metadata(src)` and `doc_stats(src)`
+
+**The keys a document carries, and how big it is.** Each takes a path, a glob or a list, and
+`format := 'auto'` and `expand_embedded := false` as `doc_links` does, reads each file once, and
+puts `filename` first. The ATTACH `metadata` view calls `doc_metadata` ([attach.md](attach.md)).
+
+| Function | Columns |
+|---|---|
+| `doc_metadata` | `filename, key, value, element_order` |
+| `doc_stats` | `filename, block_count, heading_count, code_block_count, link_count, image_count, table_count, text_word_count` |
+
+```
+SELECT * FROM doc_metadata('test/fixtures/metadata_stats.tex');
+```
+
+| filename | key | value | element_order |
+|---|---|---|--:|
+| test/fixtures/metadata_stats.tex | author | Ada Example | 10 |
+| test/fixtures/metadata_stats.tex | date | 2026-12-15 | 13 |
+| test/fixtures/metadata_stats.tex | title | Parity Fixture | 15 |
+
+```
+SELECT * FROM doc_stats(['test/fixtures/metadata_stats.tex', 'test/fixtures/metadata_none.rst']);
+```
+
+| filename | block_count | heading_count | code_block_count | link_count | image_count | table_count | text_word_count |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| test/fixtures/metadata_none.rst | 2 | 1 | 0 | 0 | 0 | 0 | 5 |
+| test/fixtures/metadata_stats.tex | 17 | 2 | 1 | 2 | 0 | 0 | 19 |
+
+- **Two shapes of key.** html, epub, docx, odt, org and tex keep a key in a `value` row: the
+  `value` is the row's own content, else the text of the rows under it. Markdown frontmatter
+  and yaml files keep the keys in one `metadata` block of YAML text: each top-level
+  `key: value` line is a row, and all rows of one block share its `element_order`, in line
+  order. A pair of quotes around a value is removed.
+- **Nested keys are not split.** For `author:` followed by an indented map, `doc_metadata`
+  gives one row, `author` with the value `''`. The keys under it (`name`, `affiliations`) are
+  not rows. A list stays text: `tags: [a, b]` has the value `[a, b]`.
+- A document with no keys gives no rows for `doc_metadata`.
+- **`doc_stats` gives one row per file**, also for a file with no links or no text (the
+  counts are 0, `text_word_count` is 0). All counts are BIGINT. `block_count` counts every
+  row of the document, inline rows included. `code_block_count` counts blocks only.
+- **`text_word_count` counts the words of the text, not of the source.** Headings, paragraphs,
+  code, table cells and image alt text count. The metadata, the title block of a document
+  (`value` rows) and `raw` blocks do not, and the marks of the source (`**`, `#`, a URL) are
+  not there to count. It equals the number of words of `duck_blocks_to_text` on 12 of the 14
+  formats of one test document (ipynb and yaml differ). It is lower than a count over the
+  source: `md_stats` gives 61 on the same markdown file where `doc_stats` gives 42.
+- A missing file, a glob with no match and a `NULL` element in a list fail, as for
+  `read_panduck_doc`. `expand_embedded := NULL` means false.
+
 ## `doc_reader(src, format := 'auto')` and `doc_reader_blocks(blocks)`
 
 **Reading mode: the page without its named chrome** (duckeye ask 5). It is taken from

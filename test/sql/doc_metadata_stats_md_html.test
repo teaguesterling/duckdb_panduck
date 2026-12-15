@@ -74,3 +74,41 @@ SELECT key, value FROM h.metadata;
 title	Parity Fixture
 author	Ada Example
 dcterms.date	2026-12-15
+
+# ---------------------------------------------------------------------------
+# Review round 1 (9f96ae3). Each case below was red before the fix.
+# ---------------------------------------------------------------------------
+
+# WHY (F1): keys that start with a quote, a digit or a non-ASCII letter are keys.
+query II
+SELECT key, value FROM doc_metadata('test/fixtures/metadata_keys.md');
+----
+quoted key	1
+1digit	2
+über	3
+title	T
+
+# WHY (F3): CRLF frontmatter: no \r in a key or a value; a quoted value loses its quotes.
+query IIII
+SELECT key, value, length(value), contains(key || value, chr(13)) FROM doc_metadata('test/fixtures/metadata_crlf.md');
+----
+title	CR	2	false
+k	v	1	false
+
+# WHY (F5): `+++` frontmatter is TOML, JSON frontmatter is JSON: neither gives a row, with a
+# colon in a value too. This is what the ATTACH view gave before doc_metadata.
+query I
+SELECT count(*) FROM doc_metadata(['test/fixtures/metadata_toml.md', 'test/fixtures/metadata_json.md']);
+----
+0
+
+# WHY (F2): one row per file when a file has no blocks (empty, blank) or only a metadata block.
+query II
+SELECT replace(filename, 'test/fixtures/', ''), block_count
+FROM doc_stats(['test/fixtures/metadata_empty.md', 'test/fixtures/metadata_blank.md',
+                'test/fixtures/metadata_front_only.md', 'test/fixtures/metadata_empty.html']);
+----
+metadata_blank.md	0
+metadata_empty.html	0
+metadata_empty.md	0
+metadata_front_only.md	1

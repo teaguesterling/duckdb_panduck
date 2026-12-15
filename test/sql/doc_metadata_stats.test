@@ -134,3 +134,70 @@ statement error
 SELECT * FROM doc_stats('test/fixtures/does_not_exist.tex');
 ----
 does_not_exist.tex
+
+# ---------------------------------------------------------------------------
+# Review round 1 (9f96ae3): keys that vanished, CRLF, TOML, files with no blocks, words in
+# table cells. Each case below was red before the fix.
+# ---------------------------------------------------------------------------
+
+# WHY (F1): a top-level key may start with a quote, a digit or a non-ASCII letter, and a
+# colon inside quotes belongs to the key. A comment, a list item, an indented line, `---`,
+# `...` and `key:nospace` (one scalar in YAML, not a pair) give no row. A URL and a time stay
+# whole in the value.
+query II
+SELECT key, value FROM doc_metadata('test/fixtures/metadata_keys.yaml');
+----
+quoted key	1
+colon: inside	2
+single	3
+1digit	4
+über	5
+url	http://x.y/z
+time	12:30
+title	T
+
+# WHY (F3): a CRLF file keeps no \r in a key or a value, and a quoted value loses its quotes.
+query IIII
+SELECT key, value, length(value), contains(key || value, chr(13)) FROM doc_metadata('test/fixtures/metadata_crlf.yaml');
+----
+title	T	1	false
+k	v	1	false
+plain	p	1	false
+
+# WHY (F5): TOML text is not YAML. A `.toml` file with a colon in a value gives no rows, as
+# the ATTACH view did before doc_metadata.
+query I
+SELECT count(*) FROM doc_metadata('test/fixtures/metadata_toml.toml');
+----
+0
+
+# WHY (F2): one row per file, also for a file with no blocks: counts 0.
+query IIIIIII
+SELECT * EXCLUDE (filename) FROM doc_stats('test/fixtures/metadata_empty.tex');
+----
+0	0	0	0	0	0	0
+
+query I
+SELECT count(*) FROM doc_stats('test/fixtures/metadata_blank.rst');
+----
+1
+
+query I
+SELECT string_agg(filename || ':' || block_count, ' ' ORDER BY filename)
+FROM doc_stats(['test/fixtures/metadata_empty.tex', 'test/fixtures/metadata_stats.tex', 'test/fixtures/metadata_blank.rst']);
+----
+test/fixtures/metadata_blank.rst:0 test/fixtures/metadata_empty.tex:0 test/fixtures/metadata_stats.tex:17
+
+query I
+SELECT string_agg(filename || ':' || block_count, ' ' ORDER BY filename)
+FROM doc_stats('test/fixtures/metadata_*.tex');
+----
+test/fixtures/metadata_empty.tex:0 test/fixtures/metadata_stats.tex:17
+
+# WHY (F6): the words of a table are the words of its cells, one cell at a time. H=1,
+# `say "hi" there`=3, `a,b`=1, `"rows": x`=2, `c]d[e`=1, `one two`=2, `three`=1, and an
+# empty cell 0: 11. Two cells never join into one word.
+query I
+SELECT text_word_count FROM doc_stats('test/fixtures/metadata_cells.rst');
+----
+11

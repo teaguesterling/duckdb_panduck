@@ -98,18 +98,14 @@ vector<std::pair<string, string>> ContentViews(const AttachPlan &plan) {
 	                     "coalesce((SELECT min(h2.element_order) FROM h h2 WHERE h2.element_order > h.element_order "
 	                     "AND h2.level <= h.level) - 1, (SELECT max(element_order) FROM b)) AS end_order "
 	                     "FROM h ORDER BY element_order"},
-	    // code, links and images call the doc_* macros: one copy of the logic. The released column
-	    // names stay (`content`, `address`, `alt`).
+	    // code, links, images and metadata call the doc_* macros: one copy of the logic. The
+	    // released column names stay (`content`, `address`, `alt`).
 	    {"code", "SELECT language, code AS content, element_order, section FROM " +
 	                 DocFnSql("doc_code_blocks", plan.path, plan.format) + " ORDER BY element_order"},
-	    // A metadata value is a subtree: the keyed value row, then the inline text under it,
-	    // up to the next row at the same or a lower level.
-	    {"metadata", b + ", m AS (SELECT attributes['key'] AS key, level, element_order FROM b "
-	                     "WHERE kind = 'value' AND attributes['key'] IS NOT NULL) "
-	                     "SELECT m.key, (SELECT string_agg(x.content, '' ORDER BY x.element_order) FROM b x "
-	                     "WHERE x.kind = 'inline' AND x.element_order > m.element_order AND x.element_order < "
-	                     "coalesce((SELECT min(y.element_order) FROM b y WHERE y.element_order > m.element_order "
-	                     "AND y.level <= m.level), 2147483647)) AS value FROM m ORDER BY m.element_order"},
+	    // metadata calls doc_metadata too and keeps `key` and `value`. The rows come in the
+	    // function's order (document order, then line order in a metadata block), so there is no
+	    // ORDER BY here: element_order alone would not order the keys of one block.
+	    {"metadata", "SELECT key, value FROM " + DocFnSql("doc_metadata", plan.path, plan.format)},
 	    {"links", "SELECT text, url AS address, title, element_order FROM " +
 	                  DocFnSql("doc_links", plan.path, plan.format) + " ORDER BY element_order"},
 	    {"images", "SELECT alt_text AS alt, url AS address, title, element_order FROM " +

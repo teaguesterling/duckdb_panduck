@@ -2555,6 +2555,112 @@ WHERE b.element_type = 'code' AND b.kind = 'block'
 ORDER BY b.filename, b.element_order
 )SQL"};
 
+//! doc_metadata -- the keys a document carries: one row per key, `filename` first.
+//! Two arms, because readers keep keys in two shapes.
+//!  1. VALUE ROWS (html, epub, docx, odt, org, tex): a `value` row with a `key` attribute.
+//!     The value is the row's own content, else the text of the inline rows under it (one
+//!     level deeper, up to the next row at the same or a lower level: three window passes,
+//!     as doc_links does it, and no range self-join).
+//!  2. A `metadata` BLOCK of YAML text (markdown frontmatter, yaml files): the top-level
+//!     `key: value` lines. NESTED KEYS ARE NOT SPLIT: `author:` followed by an indented map
+//!     is one key with an empty value, and the keys under it are not rows. A pair of quotes
+//!     around a value is removed.
+//! `element_order` is the row of the value, or the metadata block for arm 2 (all keys of one
+//! block share it: the rows of a block come in line order).
+const DefaultTableMacro DOC_METADATA_MACRO = {DEFAULT_SCHEMA,
+                                              "doc_metadata",
+                                              {"src", nullptr},
+                                              {{"format", "'auto'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
+                                              R"SQL(
+WITH b AS (
+    SELECT filename, element_order, element_type, kind, level, content, attributes
+    FROM query(panduck_doc_once_sql(src, format, expand_embedded))
+),
+l AS (
+    SELECT *,
+           last_value(CASE WHEN kind = 'value' AND attributes['key'] IS NOT NULL THEN element_order END IGNORE NULLS) OVER w AS c,
+           last_value(CASE WHEN kind = 'value' AND attributes['key'] IS NOT NULL THEN level END IGNORE NULLS) OVER w AS cl
+    FROM b WINDOW w AS (PARTITION BY filename ORDER BY element_order)
+),
+m AS (
+    SELECT *, min(CASE WHEN element_order > c THEN level END)
+                  OVER (PARTITION BY filename, c ORDER BY element_order) AS ml
+    FROM l WHERE c IS NOT NULL
+),
+t AS (
+    SELECT filename, c, string_agg(content, '' ORDER BY element_order) AS text
+    FROM m
+    WHERE element_order > c AND ml > cl AND kind = 'inline' AND content IS NOT NULL
+    GROUP BY filename, c
+),
+v AS (
+    SELECT m.filename, m.attributes['key'] AS key, coalesce(m.content, t.text) AS value, m.element_order, 0 AS ln
+    FROM m LEFT JOIN t ON t.filename = m.filename AND t.c = m.element_order
+    WHERE m.element_order = m.c AND m.kind = 'value'
+),
+y AS (
+    SELECT filename, trim(regexp_extract(line, '^([^:#\s][^:]*):', 1)) AS key,
+           trim(regexp_replace(regexp_extract(line, '^[^:]+:\s*(.*)$', 1), '^"(.*)"$|^''(.*)''$', '\1\2')) AS value,
+           element_order, ln
+    FROM (SELECT filename, element_order, unnest(string_split(content, chr(10))) AS line,
+                 unnest(generate_series(1, len(string_split(content, chr(10))))) AS ln
+          FROM b WHERE element_type = 'metadata')
+    WHERE regexp_matches(line, '^[A-Za-z_][^:]*:')
+)
+SELECT filename, key, value, element_order
+FROM (SELECT * FROM v UNION ALL SELECT * FROM y)
+ORDER BY filename, element_order, ln
+)SQL"};
+
+//! doc_stats -- one row per file, also for a file with no links or no text. All counts are
+//! BIGINT. `text_word_count` counts the words of the TEXT, not of the source: the same
+//! words duck_blocks_to_text gives (it was equal on 12 of 14 formats of one fixture; ipynb and
+//! yaml differ). Headings, paragraphs, code, table cells and image alt text count; the
+//! metadata block, the keys and values of the document (kind `value`) and `raw` blocks do
+//! not. The inline rows of a block are joined before the words are counted, so `a**b**c`
+//! is one word. `bo` is the nearest row that is not inline: a group is one block, or one
+//! value row with its text. Plain aggregates with sum(flag::INT); count(*) FILTER ... OVER
+//! was about 40 times slower.
+const DefaultTableMacro DOC_STATS_MACRO = {DEFAULT_SCHEMA,
+                                           "doc_stats",
+                                           {"src", nullptr},
+                                           {{"format", "'auto'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
+                                           R"SQL(
+WITH b AS (
+    SELECT filename, element_order, element_type, kind, content,
+           last_value(CASE WHEN kind <> 'inline' THEN element_order END IGNORE NULLS) OVER w AS bo,
+           last_value(CASE WHEN kind <> 'inline' THEN kind END IGNORE NULLS) OVER w AS bk
+    FROM query(panduck_doc_once_sql(src, format, expand_embedded))
+    WINDOW w AS (PARTITION BY filename ORDER BY element_order)
+),
+w AS (
+    SELECT filename, bo,
+           len(list_filter(string_split_regex(trim(string_agg(
+               CASE WHEN element_type = 'table'
+                    THEN ' ' || regexp_replace(content, '"(headers|rows)":|[\[\]{}",]', ' ', 'g') || ' '
+                    ELSE content END, '' ORDER BY element_order)), '\s+'), lambda x: x <> '')) AS n
+    FROM b
+    WHERE content IS NOT NULL AND element_type NOT IN ('metadata', 'raw') AND bk IS DISTINCT FROM 'value'
+    GROUP BY filename, bo
+),
+c AS (
+    SELECT filename, count(*) AS block_count,
+           sum((element_type = 'heading')::INT) AS heading_count,
+           sum((element_type = 'code' AND kind = 'block')::INT) AS code_block_count,
+           sum((element_type = 'link')::INT) AS link_count,
+           sum((element_type = 'image')::INT) AS image_count,
+           sum((element_type = 'table')::INT) AS table_count
+    FROM b GROUP BY filename
+),
+x AS (SELECT filename, sum(n) AS n FROM w GROUP BY filename)
+SELECT c.filename, c.block_count::BIGINT AS block_count, c.heading_count::BIGINT AS heading_count,
+       c.code_block_count::BIGINT AS code_block_count, c.link_count::BIGINT AS link_count,
+       c.image_count::BIGINT AS image_count, c.table_count::BIGINT AS table_count,
+       coalesce(x.n, 0)::BIGINT AS text_word_count
+FROM c LEFT JOIN x USING (filename)
+ORDER BY c.filename
+)SQL"};
+
 //! doc_reader -- READING MODE: the page without its named chrome (duckeye ask 5).
 //!
 //! Taken from duckeye's duckeye_reader (feat/reader-mode d959ad3), so that duckeye, its
@@ -3756,7 +3862,7 @@ void RegisterReaderRegistry(ExtensionLoader &loader) {
 	     {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO, &READ_PDF_BLOCKS_IMPL_MACRO,
 	      &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO, &DOC_SEARCH_SECTIONS_MACRO,
 	      &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO, &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO,
-	      &DOC_LINKS_MACRO, &DOC_IMAGES_MACRO, &DOC_CODE_BLOCKS_MACRO}) {
+	      &DOC_LINKS_MACRO, &DOC_IMAGES_MACRO, &DOC_CODE_BLOCKS_MACRO, &DOC_METADATA_MACRO, &DOC_STATS_MACRO}) {
 		auto info = DefaultTableFunctionGenerator::CreateTableMacroInfo(*tm);
 		loader.RegisterFunction(*info);
 	}

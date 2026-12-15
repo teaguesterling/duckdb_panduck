@@ -9,6 +9,11 @@ nav:
   - Home: index.md
   - Architecture: architecture.md
   - Readers: readers.md
+  - Recipes:
+    - Overview: recipes/index.md
+    - "Search the headings of a folder of DOCX files": recipes/search-the-headings-of-a-folder-of-documents.md
+    - "Read a PDF as headings and paragraphs": recipes/read-a-pdf.md
+    - "Convert a document to Pandoc JSON": recipes/convert-a-document-to-pandoc-json.md
   - Dispatch: dispatch.md
   - The doc_ namespace: doc_namespace.md
   - Validation: validation.md
@@ -18,8 +23,31 @@ nav:
 # every file under docs/, in the nav or not, so they are excluded explicitly.
 exclude_docs: |
   superpowers/
+  briefs/
+  requirements.txt
 
 markdown_extensions:
   - admonition
   - tables
   - fenced_code
+
+# The RTD build sets the canonical URL; the default is the published site.
+site_url: !ENV [READTHEDOCS_CANONICAL_URL, "https://duckdb-panduck.readthedocs.io/en/latest/"]
+
+plugins:
+  - search
+  - llmstxt:
+      full_output: llms-full.txt
+      sections:
+        Docs:
+          - index.md
+          - architecture.md
+          - readers.md
+          - dispatch.md
+          - doc_namespace.md
+          - attach.md
+          - libpanduck.md
+          - validation.md
+          - roadmap.md
+          - UPDATING.md
+          - "recipes/*.md"

@@ -1,0 +1,14 @@
+# comment line
+"quoted key": 1
+"colon: inside": 2
+'single': 3
+1digit: 4
+über: 5
+- a: listed
+  indented: no
+nospace:value
+url: http://x.y/z
+time: 12:30
+title: T
+---
+...

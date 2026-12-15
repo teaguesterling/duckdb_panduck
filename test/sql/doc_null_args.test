@@ -1,0 +1,51 @@
+# name: test/sql/doc_null_args.test
+# description: doc_links, doc_images and doc_code_blocks and NULL arguments: expand_embedded NULL, a NULL list element
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. Two calls changed when the three functions began to read each file once, found by
+# review. (1) `expand_embedded := NULL` worked before: it means "not set", the same as
+# read_panduck_doc, which reads it as false. (2) A NULL element in a list was an error
+# before ('a multi-document source contains a NULL path') and was dropped without a word,
+# so a caller that built a list from a query lost a source and saw no error.
+# ---------------------------------------------------------------------------
+
+# WHY: NULL means false, as in read_panduck_doc: the same rows as the default.
+query I
+SELECT count(*) FROM doc_links('test/fixtures/links_nested.tex', expand_embedded := NULL);
+----
+3
+
+query I
+SELECT count(*) FROM doc_images('test/fixtures/links_nested.tex', expand_embedded := NULL);
+----
+0
+
+query I
+SELECT count(*) FROM doc_code_blocks('test/fixtures/links_nested.tex', expand_embedded := NULL);
+----
+0
+
+# WHY: a NULL element in a list is an error, as it is in read_panduck_doc.
+statement error
+SELECT count(*) FROM doc_links(['test/fixtures/links_nested.tex', NULL]);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT count(*) FROM doc_images(['test/fixtures/links_nested.tex', NULL]);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT count(*) FROM doc_code_blocks(['test/fixtures/links_nested.tex', NULL]);
+----
+a multi-document source contains a NULL path
+
+# WHY: a list that holds only a NULL is the same error, not 'no files matched []'.
+statement error
+SELECT count(*) FROM doc_links([NULL]::VARCHAR[]);
+----
+a multi-document source contains a NULL path

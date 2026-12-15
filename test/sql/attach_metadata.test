@@ -1,0 +1,41 @@
+# name: test/sql/attach_metadata.test
+# description: the ATTACH metadata view calls doc_metadata: yaml gains its keys, tex keeps its rows
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. The metadata view and doc_metadata answer the same question, so the view calls the
+# function and the logic exists once. The released column names stay: `key` and `value`.
+# Before, a YAML file had no rows (its keys sit in one metadata block of YAML text, not in
+# value rows). Markdown and html are in doc_metadata_stats_md_html.test. Other formats:
+# the same rows as before.
+# ---------------------------------------------------------------------------
+
+statement ok
+ATTACH 'test/fixtures/metadata_stats.tex' AS t (TYPE panduck);
+
+statement ok
+ATTACH 'test/fixtures/config.yaml' AS y (TYPE panduck);
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM t.metadata);
+----
+key	VARCHAR
+value	VARCHAR
+
+# WHY: the same rows as before for a format whose keys are value rows.
+query II
+SELECT key, value FROM t.metadata;
+----
+author	Ada Example
+date	2026-12-15
+title	Parity Fixture
+
+# WHY: YAML had 0 rows. It has the top-level keys, in file order, as doc_metadata gives them.
+query II
+SELECT key, value FROM y.metadata;
+----
+title	Quarterly Report
+draft	false
+author	(empty)

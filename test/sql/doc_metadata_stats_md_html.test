@@ -1,0 +1,114 @@
+# name: test/sql/doc_metadata_stats_md_html.test
+# description: doc_metadata and doc_stats on markdown and html; the ATTACH metadata view on both
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY A FILE OF ITS OWN. Markdown reads through duckdb_markdown and html through
+# duckdb_webbed, both community extensions (see doc_md_html_links_images_code.test). The
+# native cases are in doc_metadata_stats.test and attach_metadata.test and always run.
+# ---------------------------------------------------------------------------
+
+statement ok
+INSTALL markdown FROM community;
+
+statement ok
+INSTALL webbed FROM community;
+
+statement ok
+LOAD markdown;
+
+statement ok
+LOAD webbed;
+
+# WHY: markdown frontmatter is one metadata block of YAML text: 4 keys. Before, the
+# ATTACH view gave 0 rows for it. A list value stays text.
+query III
+SELECT key, value, element_order FROM doc_metadata('test/fixtures/metadata_stats.md');
+----
+title	Parity Fixture	0
+author	Ada Example	0
+date	2026-12-15	0
+tags	[parity, fixture]	0
+
+# WHY: html keeps its keys in value rows whose text is in the row, not NULL as the ATTACH
+# view gave before.
+query II
+SELECT key, value FROM doc_metadata('test/fixtures/metadata_stats.html');
+----
+title	Parity Fixture
+author	Ada Example
+dcterms.date	2026-12-15
+
+# WHY: the counts of one markdown file: 25 blocks, 4 headings, 1 code block, 2 links, 1
+# image, 1 table; 42 words of the text (the frontmatter is not text).
+query IIIIIII
+SELECT * EXCLUDE (filename) FROM doc_stats('test/fixtures/metadata_stats.md');
+----
+25	4	1	2	1	1	42
+
+query IIIIIII
+SELECT * EXCLUDE (filename) FROM doc_stats('test/fixtures/metadata_stats.html');
+----
+38	5	1	4	1	1	49
+
+# WHY: the ATTACH view gives the same rows as the function, in the same order.
+statement ok
+ATTACH 'test/fixtures/metadata_stats.md' AS m (TYPE panduck);
+
+statement ok
+ATTACH 'test/fixtures/metadata_stats.html' AS h (TYPE panduck);
+
+query II
+SELECT key, value FROM m.metadata;
+----
+title	Parity Fixture
+author	Ada Example
+date	2026-12-15
+tags	[parity, fixture]
+
+query II
+SELECT key, value FROM h.metadata;
+----
+title	Parity Fixture
+author	Ada Example
+dcterms.date	2026-12-15
+
+# ---------------------------------------------------------------------------
+# Review round 1 (9f96ae3). Each case below was red before the fix.
+# ---------------------------------------------------------------------------
+
+# WHY (F1): keys that start with a quote, a digit or a non-ASCII letter are keys.
+query II
+SELECT key, value FROM doc_metadata('test/fixtures/metadata_keys.md');
+----
+quoted key	1
+1digit	2
+über	3
+title	T
+
+# WHY (F3): CRLF frontmatter: no \r in a key or a value; a quoted value loses its quotes.
+query IIII
+SELECT key, value, length(value), contains(key || value, chr(13)) FROM doc_metadata('test/fixtures/metadata_crlf.md');
+----
+title	CR	2	false
+k	v	1	false
+
+# WHY (F5): `+++` frontmatter is TOML, JSON frontmatter is JSON: neither gives a row, with a
+# colon in a value too. This is what the ATTACH view gave before doc_metadata.
+query I
+SELECT count(*) FROM doc_metadata(['test/fixtures/metadata_toml.md', 'test/fixtures/metadata_json.md']);
+----
+0
+
+# WHY (F2): one row per file when a file has no blocks (empty, blank) or only a metadata block.
+query II
+SELECT replace(filename, 'test/fixtures/', ''), block_count
+FROM doc_stats(['test/fixtures/metadata_empty.md', 'test/fixtures/metadata_blank.md',
+                'test/fixtures/metadata_front_only.md', 'test/fixtures/metadata_empty.html']);
+----
+metadata_blank.md	0
+metadata_empty.html	0
+metadata_empty.md	0
+metadata_front_only.md	1

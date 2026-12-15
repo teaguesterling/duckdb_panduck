@@ -20,6 +20,8 @@ SELECT * FROM doc_section('report.docx', 'Meth*ds', match := 'glob');  -- ...by 
 SELECT * FROM doc_search_sections('report.docx', 'p < 0.05');  -- section BY ITS CONTENT
 SELECT * FROM doc_section_blocks((SELECT blocks FROM d), 'Methods');  -- ...of a blocks list
 SELECT * FROM doc_links('docs/*.md');             -- every link, with its file; also doc_images, doc_code_blocks
+SELECT * FROM doc_metadata('docs/*.md');          -- every key (title, author, ...), with its file
+SELECT * FROM doc_stats('docs/*.md');             -- one row per file: block, heading, link, word counts
 SELECT * FROM doc_reader('page.html');            -- reading mode: drop nav, aside, page chrome
 
 -- A notebook's markdown cells are held raw, so it has no headings by default.

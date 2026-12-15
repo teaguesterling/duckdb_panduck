@@ -443,8 +443,9 @@ FROM doc_code_blocks('test/fixtures/constructs.rst');
   own content when it has some, else the text of the rows under it, in order. An image inside
   a link adds no words and is not a second link. A link with no words has NULL `text`.
 - **Limits of `doc_links`.** A link in a table cell is not returned: the reader gives a table as
-  one row. docx and odt give one row per formatted run of a link, so `text` is one run. A link
-  in a heading is not returned for tex, docx and odt: the reader flattens the heading.
+  one row. docx gives one row per formatted run of a link, so `text` is one run (odt joins the
+  words of a link into one row). A link in a heading is not returned for tex, docx, odt and
+  epub: the reader flattens the heading.
 - **`alt_text`** is the image row's content, else its `alt` attribute.
 - **`language`** is the `language` attribute only. docx marks code with the class
   `source-code`, a style name, so its `language` is NULL.

@@ -2971,30 +2971,21 @@ SELECT * FROM query(panduck_wrap_expand(
             THEN error('panduck: reader_params is not supported for ' ||
                        coalesce(panduck_resolved_format(src::VARCHAR, format), 'this source'))
 
-        -- AND `filename` IS THE SAME DEFECT WITH A NON-NULL VALUE, found by looking for the
-        -- pattern rather than for another NULL. Only the generic/plural branches (through
-        -- panduck_read_arms_opt) and the pdf branch below actually PROJECT the provenance
-        -- column. MEASURED: read_panduck_doc('config.toml', filename := true) returned its
-        -- row with no filename column, and format := 'pandoc' with filename := true returned
-        -- SEVEN columns -- the parameter accepted and silently ignored, exactly as `pages`
-        -- was, and exactly as `attributes` would have been without the guard above.
-        --
-        -- PDF, TOML AND YAML ARE EXCLUDED BY NAME because they are the special-cased branches
-        -- that DO project filename (toml and yaml since the branches below were given the
-        -- column), and `IS DISTINCT FROM` rather than `<>` because
-        -- panduck_resolved_format is NULL for the code fallback (no registry format and
-        -- format := 'auto'), which is precisely where `NULL <> 'pdf'` would have skipped
-        -- this guard and let the defect survive in the one branch nothing else covers.
-        WHEN filename AND coalesce(panduck_resolved_format(src::VARCHAR, format) NOT IN ('pdf', 'toml', 'yaml'), true)
-            THEN error('panduck: filename is not supported for ' ||
-                       coalesce(panduck_resolved_format(src::VARCHAR, format), 'this source'))
+        -- `filename` HAS NO REFUSAL: every single-file branch below projects the column, as the
+        -- generic branch does, so `filename := true` on one file returns the eighth column,
+        -- last, whatever reads it. A refusal stood here for the branches that could not
+        -- project it, and it broke the ATTACH views, which read with filename := true and
+        -- a FORMAT (ATTACH 'page' (TYPE panduck, FORMAT 'html')). The branches that build
+        -- their own SQL add `, <src> AS filename` the way the pdf, toml and yaml ones do.
 
         -- PANDOC'S OWN AST, reached by format := 'pandoc' and never by extension. The
         -- generic branch above derives its reader from the file's SUFFIX, and this format
         -- deliberately claims none -- so it needs a branch of its own or it is
         -- unreachable through dispatch entirely.
         WHEN panduck_resolved_format(src::VARCHAR, format) = 'pandoc'
-            THEN 'SELECT * FROM read_pandoc_blocks(' || panduck_quote(src::VARCHAR) || ')'
+            THEN 'SELECT *' ||
+                 CASE WHEN filename THEN ', ' || panduck_quote(src::VARCHAR) || ' AS filename' ELSE '' END ||
+                 ' FROM read_pandoc_blocks(' || panduck_quote(src::VARCHAR) || ')'
 
         -- LIST-producing branches: these unpack BY NAME.
         -- PDF delegates to read_pdf_blocks, which is where `pages` actually means
@@ -3095,6 +3086,7 @@ SELECT * FROM query(panduck_wrap_expand(
         WHEN panduck_resolved_format(src::VARCHAR, format) = 'zim_article'
             THEN CASE WHEN panduck_ensure_extension('zim') AND panduck_ensure_extension('webbed')
                  THEN 'SELECT ' || panduck_block_cols() ||
+                      CASE WHEN filename THEN ', ' || panduck_quote(src::VARCHAR) || ' AS filename' ELSE '' END ||
                       ' FROM (SELECT unnest(html_to_duck_blocks(zim_get_content(' ||
                       panduck_quote(substr(src::VARCHAR, 7, position('.zim' IN src::VARCHAR) - 3)) || ', ' ||
                       panduck_quote(substr(src::VARCHAR, position('.zim' IN src::VARCHAR) + 5)) ||
@@ -3160,6 +3152,7 @@ SELECT * FROM query(panduck_wrap_expand(
              OR panduck_resolved_format(src::VARCHAR, format) = 'code'
             THEN CASE WHEN panduck_ensure_extension('sitting_duck')
              THEN 'SELECT ' || panduck_block_cols() ||
+                  CASE WHEN filename THEN ', ' || panduck_quote(src::VARCHAR) || ' AS filename' ELSE '' END ||
                   ' FROM (SELECT block AS b FROM ast_to_blocks(' || panduck_quote(src::VARCHAR) || '))'
              ELSE error('panduck: no reader for ' || coalesce(src::VARCHAR, '<NULL>') ||
                         ' and sitting_duck (the fallback) is not installed') END
@@ -3184,7 +3177,9 @@ SELECT * FROM query(panduck_wrap_expand(
         WHEN nullif(format, 'auto') IS NOT NULL AND panduck_reader_function_for_format(format) IS NOT NULL
             THEN CASE WHEN panduck_reader_extension_for_format(format) IS NULL
                       OR panduck_ensure_extension(panduck_reader_extension_for_format(format))
-                 THEN 'SELECT * FROM ' || panduck_reader_function_for_format(format) || '(' ||
+                 THEN 'SELECT *' ||
+                      CASE WHEN filename THEN ', ' || panduck_quote(src::VARCHAR) || ' AS filename' ELSE '' END ||
+                      ' FROM ' || panduck_reader_function_for_format(format) || '(' ||
                       panduck_quote(src::VARCHAR) || ')'
                  ELSE error('panduck: ' || src::VARCHAR || ' needs the ' ||
                             panduck_reader_extension_for_format(format) || ' extension') END

@@ -711,17 +711,12 @@ SELECT count(*) FROM read_panduck_doc('test/fixtures/two_pages.pdf',
                                       reader_params := MAP{'ignore_errors': 'true'});
 --  Invalid Input Error: panduck: reader_params is not supported for pdf
 
-SELECT count(*) FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc', filename := true);
---  Invalid Input Error: panduck: filename is not supported for pandoc
-
-SELECT count(*) FROM read_panduck_doc('src/reader_registry.cpp', filename := true);
---  Invalid Input Error: panduck: filename is not supported for this source
 ```
 
-PDF, TOML and YAML are the special-cased branches that *do* project `filename`, so they are
-excluded from that refusal by name. A single toml or yaml file with `filename := true` returns
-the eight-column form. "this source" is the code fallback, which has no registry format to
-name.
+`filename := true` on one file returns the eighth column, last, on every branch: the generic
+readers, pandoc's own AST, an explicit `format` on a file with no extension, pdf, toml, yaml,
+zim articles and the source-code fallback. The ATTACH views read this way, so
+`ATTACH 'page' (TYPE panduck, FORMAT 'html')` works for a file with no extension.
 
 ### `element_order` is per document
 

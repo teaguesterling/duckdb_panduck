@@ -1351,6 +1351,26 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      "               ELSE panduck_glob(src::VARCHAR) END "
      "     ELSE [src::VARCHAR] END"},
 
+    // The read_panduck_doc call that doc_links, doc_images and doc_code_blocks run: EACH FILE
+    // IS READ ONCE. Those functions key their windows and joins on `filename`, so two copies
+    // of one file (a path listed twice, or a glob and a path that overlap) interleaved their
+    // rows. The list is expanded first and deduplicated after, and a list that comes down to
+    // one file is passed as that file, so the single-file branches (yaml, toml, pdf) accept it.
+    // Sorted, not first-seen: the functions order their output by filename anyway. Two
+    // spellings of one file stay two sources, their `filename` values differ. read_panduck_doc
+    // itself is not changed.
+    {DEFAULT_SCHEMA,
+     "panduck_doc_once_sql",
+     {"src", "format", "expand_embedded", nullptr},
+     {{nullptr, nullptr}},
+     "'SELECT * FROM read_panduck_doc(' || "
+     "  CASE WHEN len(list_distinct(panduck_source_list(src))) = 1 "
+     "       THEN panduck_quote(list_distinct(panduck_source_list(src))[1]) "
+     "       ELSE '[' || array_to_string(list_transform(list_sort(list_distinct(panduck_source_list(src))), "
+     "                   lambda p: panduck_quote(p)), ', ') || ']' END || "
+     "  ', format := ' || panduck_quote(format) || "
+     "  ', filename := true, expand_embedded := ' || expand_embedded::VARCHAR || ')'"},
+
     // Build the UNION ALL that dispatch runs. One arm per path, joined in list
     // order.
     //
@@ -2449,7 +2469,7 @@ const DefaultTableMacro DOC_LINKS_MACRO = {DEFAULT_SCHEMA,
                                            R"SQL(
 WITH b AS (
     SELECT filename, element_order, element_type, level, content, attributes
-    FROM read_panduck_doc(src, format := format, filename := true, expand_embedded := expand_embedded)
+    FROM query(panduck_doc_once_sql(src, format, expand_embedded))
 ),
 l AS (
     SELECT *,
@@ -2484,7 +2504,7 @@ const DefaultTableMacro DOC_IMAGES_MACRO = {DEFAULT_SCHEMA,
                                             R"SQL(
 SELECT filename, coalesce(content, attributes['alt']) AS alt_text, attributes['src'] AS url,
        attributes['title'] AS title, element_order
-FROM read_panduck_doc(src, format := format, filename := true, expand_embedded := expand_embedded)
+FROM query(panduck_doc_once_sql(src, format, expand_embedded))
 WHERE element_type = 'image'
 ORDER BY filename, element_order
 )SQL"};
@@ -2492,7 +2512,7 @@ ORDER BY filename, element_order
 //! Code BLOCKS only: an inline code run is not a block. `language` is the `language`
 //! attribute and nothing else: docx gives the class `source-code`, a style name. `section`
 //! is the FULL TITLE of the nearest heading above the block, any level, NULL before the
-//! first heading, and it equals the title doc_toc gives that heading. A heading with inline
+//! first heading, '' under an empty heading, and it equals the title doc_toc gives that heading. A heading with inline
 //! formatting (`## The **bold** title`, or a link or inline code in it) has NULL content in
 //! some readers, and its words sit in the inline rows under it. So the title is the
 //! heading's own content, else the content of those inline rows, in order. `bo` is the
@@ -2510,7 +2530,7 @@ WITH b AS (
                OVER w AS bo,
            last_value(CASE WHEN element_type = 'heading' AND kind = 'block' THEN element_order END IGNORE NULLS)
                OVER w AS ho
-    FROM read_panduck_doc(src, format := format, filename := true, expand_embedded := expand_embedded)
+    FROM query(panduck_doc_once_sql(src, format, expand_embedded))
     WINDOW w AS (PARTITION BY filename ORDER BY element_order)
 ),
 t AS (
@@ -2520,7 +2540,7 @@ t AS (
     GROUP BY filename, bo
 )
 SELECT b.filename, b.attributes['language'] AS language, b.content AS code, b.element_order,
-       coalesce(h.content, nullif(t.words, '')) AS section
+       CASE WHEN b.ho IS NULL THEN NULL ELSE coalesce(h.content, nullif(t.words, ''), '') END AS section
 FROM b
 LEFT JOIN b h ON h.filename = b.filename AND h.element_order = b.ho
 LEFT JOIN t ON t.filename = b.filename AND t.ho = b.ho

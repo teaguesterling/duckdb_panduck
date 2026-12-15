@@ -47,7 +47,7 @@ SELECT (SELECT count(*) FROM doc_images(['test/fixtures/constructs.rst', 'test/f
 query II
 SELECT count(*), list(DISTINCT section) FROM doc_code_blocks(['test/fixtures/code_section.tex', 'test/fixtures/code_section.tex']);
 ----
-3	[The bold title]
+1	[The bold title]
 
 query II
 SELECT (SELECT count(*) FROM doc_code_blocks(['test/fixtures/constructs.rst', 'test/fixtures/constructs.rst'])),

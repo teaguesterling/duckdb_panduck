@@ -1,0 +1,95 @@
+# name: test/sql/doc_code_blocks_section.test
+# description: doc_code_blocks.section is the heading's full title, equal to doc_toc's, also under inline formatting
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY A FILE OF ITS OWN. doc_toc needs duck_block_utils, and markdown and html read through
+# duckdb_markdown and duckdb_webbed. All three are community extensions; a local build
+# whose version has no community builds skips this whole file when the INSTALL fails.
+#
+# WHY THE TITLE. In html, docx and tex a heading with inline formatting has NULL content
+# and its words sit in the inline rows under it. `section` was the heading's own content,
+# so a code block under `## The <b>bold</b> title` had a NULL section. doc_toc gives the
+# full title for the same heading, and a reader who joins the two needs them equal.
+# ---------------------------------------------------------------------------
+
+statement ok
+INSTALL markdown FROM community;
+
+statement ok
+INSTALL webbed FROM community;
+
+statement ok
+INSTALL duck_block_utils FROM community;
+
+statement ok
+LOAD markdown;
+
+statement ok
+LOAD webbed;
+
+statement ok
+LOAD duck_block_utils;
+
+# html: a heading with bold, one with a link and inline code, and a plain one
+query I
+SELECT list(section ORDER BY element_order) FROM doc_code_blocks('test/fixtures/code_section.html');
+----
+[Plain, The bold title, A link and code here]
+
+# markdown keeps its own heading text
+query I
+SELECT list(section ORDER BY element_order) FROM doc_code_blocks('test/fixtures/code_section.md');
+----
+[Plain title, The bold title, 'A [link](http://e.com) and code here']
+
+# tex: the one verbatim block sits under the formatted subsection
+query I
+SELECT list(section ORDER BY element_order) FROM doc_code_blocks('test/fixtures/code_section.tex');
+----
+[The bold title]
+
+# WHY: the section of each block equals the title doc_toc gives the nearest heading above it
+query I
+WITH toc AS (SELECT title, element_order FROM doc_toc('test/fixtures/code_section.html')),
+     cb AS (SELECT section, element_order FROM doc_code_blocks('test/fixtures/code_section.html'))
+SELECT bool_and(cb.section IS NOT DISTINCT FROM
+                (SELECT t.title FROM toc t WHERE t.element_order < cb.element_order ORDER BY t.element_order DESC LIMIT 1))
+FROM cb;
+----
+true
+
+query I
+WITH toc AS (SELECT title, element_order FROM doc_toc('test/fixtures/code_section.md')),
+     cb AS (SELECT section, element_order FROM doc_code_blocks('test/fixtures/code_section.md'))
+SELECT bool_and(cb.section IS NOT DISTINCT FROM
+                (SELECT t.title FROM toc t WHERE t.element_order < cb.element_order ORDER BY t.element_order DESC LIMIT 1))
+FROM cb;
+----
+true
+
+query I
+WITH toc AS (SELECT title, element_order FROM doc_toc('test/fixtures/code_section.tex')),
+     cb AS (SELECT section, element_order FROM doc_code_blocks('test/fixtures/code_section.tex'))
+SELECT bool_and(cb.section IS NOT DISTINCT FROM
+                (SELECT t.title FROM toc t WHERE t.element_order < cb.element_order ORDER BY t.element_order DESC LIMIT 1))
+FROM cb;
+----
+true
+
+# the ATTACH code view gives the same section
+statement ok
+ATTACH 'test/fixtures/code_section.html' AS cs (TYPE panduck);
+
+query I
+SELECT list(section ORDER BY element_order) FROM cs.code;
+----
+[Plain, The bold title, A link and code here]
+
+# a block before the first heading has no section; the next one has its heading's
+query I
+SELECT list(section ORDER BY element_order) FROM doc_code_blocks('test/fixtures/code_before_heading.md');
+----
+[NULL, After]

@@ -1,0 +1,96 @@
+# name: test/sql/doc_filename_single.test
+# description: filename := true on one file, whatever branch reads it (pandoc, explicit format), and the ATTACH views that rely on it
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. doc_links, doc_images and doc_code_blocks read with filename := true, and so do
+# the ATTACH views links, images and code. ATTACH '<file>' (TYPE panduck, FORMAT 'html')
+# is a released, documented use: a file whose name has no extension, read with the format
+# named. Before this change read_panduck_doc refused filename := true on every branch that
+# could not project it, so those views broke where they had worked. One file must give the
+# eighth column, last, on every branch. The refusal has no case left for one file.
+# ---------------------------------------------------------------------------
+
+# pandoc's own AST: 7 columns, filename last.
+query I
+SELECT list(column_name) = ['kind', 'element_type', 'content', 'level', 'encoding', 'attributes', 'element_order', 'filename']
+FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc', filename := true));
+----
+true
+
+query I
+SELECT count(DISTINCT filename) FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc', filename := true);
+----
+1
+
+# the column adds no row
+query II
+SELECT (SELECT count(*) FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc')),
+       (SELECT count(*) FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc', filename := true));
+----
+17	17
+
+# an explicit format on a file with no extension
+query I
+SELECT list(column_name)[-1] FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/constructs_docx_no_ext', format := 'docx', filename := true));
+----
+filename
+
+query I
+SELECT DISTINCT filename FROM read_panduck_doc('test/fixtures/constructs_docx_no_ext', format := 'docx', filename := true);
+----
+test/fixtures/constructs_docx_no_ext
+
+# the doc_* functions on that file
+query I
+SELECT count(*) >= 0 FROM doc_links('test/fixtures/constructs_docx_no_ext', format := 'docx');
+----
+true
+
+query I
+SELECT count(*) >= 0 FROM doc_images('test/fixtures/constructs_docx_no_ext', format := 'docx');
+----
+true
+
+query I
+SELECT count(*) >= 0 FROM doc_code_blocks('test/fixtures/constructs_docx_no_ext', format := 'docx');
+----
+true
+
+# the released ATTACH use, with FORMAT, and every view: listing columns runs them all
+statement ok
+ATTACH 'test/fixtures/constructs_docx_no_ext' AS nx (TYPE panduck, FORMAT 'docx');
+
+query I
+SELECT count(*) >= 0 FROM nx.links;
+----
+true
+
+query I
+SELECT count(*) >= 0 FROM nx.images;
+----
+true
+
+query I
+SELECT count(*) >= 0 FROM nx.code;
+----
+true
+
+query I
+SELECT count(*) > 0 FROM duckdb_columns() WHERE database_name = 'nx';
+----
+true
+
+# and the same file through the format-by-extension path gives the same link rows
+query I
+SELECT (SELECT count(*) FROM nx.links) = (SELECT count(*) FROM doc_links('test/fixtures/constructs.docx'));
+----
+true
+
+# a bare read still returns the seven canonical columns
+query I
+SELECT count(*) FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/constructs_docx_no_ext', format := 'docx'));
+----
+7

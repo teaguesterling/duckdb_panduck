@@ -1,0 +1,76 @@
+# name: test/sql/doc_metadata_stats_md_html.test
+# description: doc_metadata and doc_stats on markdown and html; the ATTACH metadata view on both
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY A FILE OF ITS OWN. Markdown reads through duckdb_markdown and html through
+# duckdb_webbed, both community extensions (see doc_md_html_links_images_code.test). The
+# native cases are in doc_metadata_stats.test and attach_metadata.test and always run.
+# ---------------------------------------------------------------------------
+
+statement ok
+INSTALL markdown FROM community;
+
+statement ok
+INSTALL webbed FROM community;
+
+statement ok
+LOAD markdown;
+
+statement ok
+LOAD webbed;
+
+# WHY: markdown frontmatter is one metadata block of YAML text: 4 keys. Before, the
+# ATTACH view gave 0 rows for it. A list value stays text.
+query III
+SELECT key, value, element_order FROM doc_metadata('test/fixtures/metadata_stats.md');
+----
+title	Parity Fixture	0
+author	Ada Example	0
+date	2026-12-15	0
+tags	[parity, fixture]	0
+
+# WHY: html keeps its keys in value rows whose text is in the row, not NULL as the ATTACH
+# view gave before.
+query II
+SELECT key, value FROM doc_metadata('test/fixtures/metadata_stats.html');
+----
+title	Parity Fixture
+author	Ada Example
+dcterms.date	2026-12-15
+
+# WHY: the counts of one markdown file: 25 blocks, 4 headings, 1 code block, 2 links, 1
+# image, 1 table; 42 words of the text (the frontmatter is not text).
+query IIIIIII
+SELECT * EXCLUDE (filename) FROM doc_stats('test/fixtures/metadata_stats.md');
+----
+25	4	1	2	1	1	42
+
+query IIIIIII
+SELECT * EXCLUDE (filename) FROM doc_stats('test/fixtures/metadata_stats.html');
+----
+38	5	1	4	1	1	49
+
+# WHY: the ATTACH view gives the same rows as the function, in the same order.
+statement ok
+ATTACH 'test/fixtures/metadata_stats.md' AS m (TYPE panduck);
+
+statement ok
+ATTACH 'test/fixtures/metadata_stats.html' AS h (TYPE panduck);
+
+query II
+SELECT key, value FROM m.metadata;
+----
+title	Parity Fixture
+author	Ada Example
+date	2026-12-15
+tags	[parity, fixture]
+
+query II
+SELECT key, value FROM h.metadata;
+----
+title	Parity Fixture
+author	Ada Example
+dcterms.date	2026-12-15

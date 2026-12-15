@@ -1,0 +1,136 @@
+# name: test/sql/doc_metadata_stats.test
+# description: doc_metadata and doc_stats over a path or a list: keys of a document, counts per file
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. doc_metadata answers "what keys does this document carry" and doc_stats "how big
+# is it", for a path, a glob or a list, with `filename` first so many files stay apart.
+# Native formats only (tex, rst, yaml), so CI runs this without a community extension.
+# Markdown frontmatter and html values are in doc_metadata_stats_md_html.test.
+# ---------------------------------------------------------------------------
+
+# WHY: the column names, order and types are the contract. All counts are BIGINT.
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_metadata('test/fixtures/metadata_stats.tex'));
+----
+filename	VARCHAR
+key	VARCHAR
+value	VARCHAR
+element_order	INTEGER
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_stats('test/fixtures/metadata_stats.tex'));
+----
+filename	VARCHAR
+block_count	BIGINT
+heading_count	BIGINT
+code_block_count	BIGINT
+link_count	BIGINT
+image_count	BIGINT
+table_count	BIGINT
+text_word_count	BIGINT
+
+# WHY: tex keeps its title, author and date in value rows; the author's words sit in the
+# rows under the key row, so the value is the inline text.
+query IIII
+SELECT * FROM doc_metadata('test/fixtures/metadata_stats.tex');
+----
+test/fixtures/metadata_stats.tex	author	Ada Example	10
+test/fixtures/metadata_stats.tex	date	2026-12-15	13
+test/fixtures/metadata_stats.tex	title	Parity Fixture	15
+
+# WHY: a YAML file keeps its keys in a metadata block of YAML text. Only top-level
+# `key: value` lines are split. `author` holds a nested map: its key is returned with an
+# empty value, and `name` and `affiliations` are NOT keys of their own. Pinned on purpose:
+# a nested key is not split.
+query III
+SELECT key, value, element_order FROM doc_metadata('test/fixtures/config.yaml');
+----
+title	Quarterly Report	0
+draft	false	0
+author	(empty)	0
+
+# WHY: a document with no keys has no rows.
+query I
+SELECT count(*) FROM doc_metadata('test/fixtures/metadata_none.rst');
+----
+0
+
+# WHY: the counts of the fixture, and the words of the text: the title block and the
+# metadata are not words of the text (19 = what a reader sees).
+query IIIIIIII
+SELECT * EXCLUDE (filename) FROM doc_stats('test/fixtures/metadata_stats.tex');
+----
+17	2	1	2	0	0	0	19
+
+# WHY: a file with no links still has a row (doc_links gives none), and a file with no
+# text has 0 words, not NULL.
+query IIIIIII
+SELECT * EXCLUDE (filename) FROM doc_stats('test/fixtures/metadata_none.rst');
+----
+2	1	0	0	0	0	5
+
+query IIIIIII
+SELECT * EXCLUDE (filename) FROM doc_stats('test/fixtures/config.yaml');
+----
+1	0	0	0	0	0	0
+
+# WHY: a list gives each file its own rows, in filename order.
+query I
+SELECT string_agg(filename || ':' || block_count, ' ' ORDER BY filename)
+FROM doc_stats(['test/fixtures/metadata_stats.tex', 'test/fixtures/metadata_none.rst']);
+----
+test/fixtures/metadata_none.rst:2 test/fixtures/metadata_stats.tex:17
+
+query I
+SELECT count(*) FROM doc_metadata(['test/fixtures/metadata_stats.tex', 'test/fixtures/metadata_none.rst']);
+----
+3
+
+# WHY: each file is read once. A path listed twice gives the rows of one file: the
+# counts are not doubled and the metadata is not repeated.
+query I
+SELECT sum(block_count) FROM doc_stats(['test/fixtures/metadata_stats.tex', 'test/fixtures/metadata_stats.tex']);
+----
+17
+
+query I
+SELECT count(*) FROM doc_metadata(['test/fixtures/metadata_stats.tex', 'test/fixtures/metadata_stats.tex']);
+----
+3
+
+# WHY: expand_embedded NULL means false, and a NULL element in a list is an error, as in
+# read_panduck_doc.
+query I
+SELECT count(*) FROM doc_metadata('test/fixtures/metadata_stats.tex', expand_embedded := NULL);
+----
+3
+
+query I
+SELECT sum(block_count) FROM doc_stats('test/fixtures/metadata_stats.tex', expand_embedded := NULL);
+----
+17
+
+statement error
+SELECT count(*) FROM doc_metadata(['test/fixtures/metadata_stats.tex', NULL]);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT count(*) FROM doc_stats(['test/fixtures/metadata_stats.tex', NULL]);
+----
+a multi-document source contains a NULL path
+
+# WHY: the format argument works as in doc_links.
+query I
+SELECT count(*) FROM doc_metadata('test/fixtures/metadata_stats.tex', format := 'latex');
+----
+3
+
+# WHY: a missing file is an error, not an empty result.
+statement error
+SELECT * FROM doc_stats('test/fixtures/does_not_exist.tex');
+----
+does_not_exist.tex

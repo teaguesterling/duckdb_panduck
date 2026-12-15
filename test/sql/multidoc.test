@@ -821,10 +821,13 @@ SELECT count(*) FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/con
 ----
 8
 
-statement error
-SELECT count(*) FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc', filename := true);
+# pandoc's own AST projects the column too now, so this call returns the eighth column
+# and no longer raises. The ATTACH views read with filename := true and a FORMAT, and the
+# refusal broke them. Asserted in doc_filename_single.test.
+query I
+SELECT count(*) FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc', filename := true));
 ----
-filename is not supported for pandoc
+8
 
 # PDF IS EXCLUDED BY NAME from the guard above, because it is the one special-cased branch
 # that DOES project the column. That assertion lives in pdf_reader.test, not here: it has to

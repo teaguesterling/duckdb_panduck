@@ -16,21 +16,21 @@ require panduck
 # pandoc's own AST: 7 columns, filename last.
 query I
 SELECT list(column_name) = ['kind', 'element_type', 'content', 'level', 'encoding', 'attributes', 'element_order', 'filename']
-FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc', filename := true));
+FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/handwritten.org.pandoc.json', format := 'pandoc', filename := true));
 ----
 true
 
 query I
-SELECT count(DISTINCT filename) FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc', filename := true);
+SELECT count(DISTINCT filename) FROM read_panduck_doc('test/fixtures/handwritten.org.pandoc.json', format := 'pandoc', filename := true);
 ----
 1
 
 # the column adds no row
 query II
-SELECT (SELECT count(*) FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc')),
-       (SELECT count(*) FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc', filename := true));
+SELECT (SELECT count(*) FROM read_panduck_doc('test/fixtures/handwritten.org.pandoc.json', format := 'pandoc')),
+       (SELECT count(*) FROM read_panduck_doc('test/fixtures/handwritten.org.pandoc.json', format := 'pandoc', filename := true));
 ----
-17	17
+32	32
 
 # an explicit format on a file with no extension
 query I

@@ -2980,7 +2980,8 @@ SELECT * FROM query(panduck_wrap_expand(
         -- was, and exactly as `attributes` would have been without the guard above.
         --
         -- PDF, TOML AND YAML ARE EXCLUDED BY NAME because they are the special-cased branches
-        -- that DO project filename (toml and yaml since the branches below were given the column), and `IS DISTINCT FROM` rather than `<>` because
+        -- that DO project filename (toml and yaml since the branches below were given the
+        -- column), and `IS DISTINCT FROM` rather than `<>` because
         -- panduck_resolved_format is NULL for the code fallback (no registry format and
         -- format := 'auto'), which is precisely where `NULL <> 'pdf'` would have skipped
         -- this guard and let the defect survive in the one branch nothing else covers.

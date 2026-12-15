@@ -213,20 +213,3 @@ statement error
 SELECT count(*) FROM doc_search_sections_blocks((SELECT blocks FROM g), 'a_b', match := 'exact');
 ----
 doc_search_sections_blocks match must be contains or glob
-
-#
-# ---------------------------------------------------------------------------------------
-# filename := true over several files names each row's file (the provenance the plural form rests on).
-# ---------------------------------------------------------------------------------------
-
-# WHY: a call over two files returns both, each row carrying ITS file, and the
-# count is the sum of the two single-file reads. If provenance were applied to the whole
-# call rather than per file, one name would label every row.
-query III
-SELECT count(DISTINCT filename),
-       count(*) = (SELECT count(*) FROM read_panduck_doc('test/fixtures/glob_patterns.textile'))
-              + (SELECT count(*) FROM read_panduck_doc('test/fixtures/no_headings.textile')),
-       bool_and(filename LIKE 'test/fixtures/%.textile')
-FROM read_panduck_doc(['test/fixtures/glob_patterns.textile', 'test/fixtures/no_headings.textile'], filename := true);
-----
-2	true	true

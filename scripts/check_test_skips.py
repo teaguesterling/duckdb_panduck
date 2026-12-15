@@ -141,6 +141,11 @@ DECLARED = {
     ("expand_embedded_markdown.test", "require-env PANDUCK_TEST_EXPAND"):
         "expand_embedded delegates to the markdown extension, which a runner cannot "
         "download. The default-behaviour half runs everywhere in expand_embedded.test.",
+    ("doc_filename_expand.test", "require-env PANDUCK_TEST_EXPAND"):
+        "filename := true with expand_embedded := true; expansion delegates to the markdown "
+        "extension, which a runner cannot download. `make check-expand` runs it.",
+    ("doc_filename_pdf.test", "require-env PANDUCK_TEST_PDF"):
+        "filename := true on one pdf; needs the pdf community extension. `make check-pdf` runs it.",
     ("pdf_reader.test", "require-env PANDUCK_TEST_PDF"):
         "Needs the pdf community extension.",
     ("reader_policy_mutation.test", "require-env PANDUCK_TEST_POLICY_MUTATION"):

@@ -711,15 +711,16 @@ SELECT count(*) FROM read_panduck_doc('test/fixtures/two_pages.pdf',
                                       reader_params := MAP{'ignore_errors': 'true'});
 --  Invalid Input Error: panduck: reader_params is not supported for pdf
 
-SELECT count(*) FROM read_panduck_doc('test/fixtures/config.toml', filename := true);
---  Invalid Input Error: panduck: filename is not supported for toml
+SELECT count(*) FROM read_panduck_doc('test/fixtures/constructs.odt', format := 'pandoc', filename := true);
+--  Invalid Input Error: panduck: filename is not supported for pandoc
 
 SELECT count(*) FROM read_panduck_doc('src/reader_registry.cpp', filename := true);
 --  Invalid Input Error: panduck: filename is not supported for this source
 ```
 
-PDF is the one special-cased branch that *does* project `filename`, so it is excluded from
-that refusal by name. "this source" is the code fallback, which has no registry format to
+PDF, TOML and YAML are the special-cased branches that *do* project `filename`, so they are
+excluded from that refusal by name. A single toml or yaml file with `filename := true` returns
+the eight-column form. "this source" is the code fallback, which has no registry format to
 name.
 
 ### `element_order` is per document

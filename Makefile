@@ -228,6 +228,7 @@ check-policy:
 .PHONY: check-pdf
 check-pdf:
 	PANDUCK_TEST_PDF=1 ./build/release/test/unittest "test/sql/pdf_reader.test"
+	PANDUCK_TEST_PDF=1 ./build/release/test/unittest "test/sql/doc_filename_pdf.test"
 
 # PRE-PARSED FIXTURES AT THE pdf / markdown / webbed BOUNDARY.
 #
@@ -267,6 +268,7 @@ check-body-parity:
 
 check-expand:
 	PANDUCK_TEST_EXPAND=1 ./build/release/test/unittest test/sql/expand_embedded_markdown.test
+	PANDUCK_TEST_EXPAND=1 ./build/release/test/unittest test/sql/doc_filename_expand.test
 
 .PHONY: test-require
 # A TEST RUN THAT SKIPPED REPORTS SUCCESS. `require panduck` in a .test file means

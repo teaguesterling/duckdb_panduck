@@ -451,10 +451,10 @@ FROM doc_code_blocks('test/fixtures/constructs.rst');
   `source-code`, a style name, so its `language` is NULL.
 - **Blocks only.** An inline code run is not a row of `doc_code_blocks`.
 - **`section`** is the full title of the nearest heading above the block, NULL before the
-  first heading and `''` under an empty heading. It equals the title `doc_toc` gives that heading, also for a heading with
-  inline formatting (`## The **bold** title`, or a link or inline code in it): where a
-  reader gives such a heading no content (html does), the title is the words of the inline
-  rows under it.
+  first heading and `''` under an empty heading. It equals the title `doc_toc` gives that
+  heading, also for a heading with inline formatting (`## The **bold** title`, or a link
+  or inline code in it): where a reader gives such a heading no content (html does), the
+  title is the words of the inline rows under it.
 - A document with nothing to list gives no rows. A missing file, a glob with no match and a
   pdf, yaml or toml file in a many-file call fail, as for `read_panduck_doc`.
 

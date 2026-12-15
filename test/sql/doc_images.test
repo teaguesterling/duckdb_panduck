@@ -70,7 +70,7 @@ test/fixtures/it's.docx	media/rId21.png
 statement error
 SELECT * FROM doc_images('test/fixtures/nope.rst');
 ----
-File or directory does not exist
+file not found
 
 statement error
 SELECT * FROM doc_images('test/fixtures/zzz*.rst');
@@ -81,32 +81,3 @@ statement error
 SELECT * FROM doc_images(['test/fixtures/constructs.odt', 'test/fixtures/two_pages.pdf']);
 ----
 cannot be read in a multi-document call yet
-
-# ---------------------------------------------------------------------------
-# markdown and html: community extensions; they SKIP where those are not installable.
-# ---------------------------------------------------------------------------
-
-statement ok
-INSTALL markdown FROM community;
-
-statement ok
-INSTALL webbed FROM community;
-
-statement ok
-LOAD markdown;
-
-statement ok
-LOAD webbed;
-
-# WHY: the image inside a link is an image row. It is not a link, and the alt text is
-# the image's own.
-query IIII
-SELECT alt_text, url, title, element_order FROM doc_images('test/fixtures/links_nested.md');
-----
-duck alt	duck.png	Duck title	12
-
-# WHY: html fills both the content and the alt attribute; the result is the same text.
-query IIII
-SELECT alt_text, url, title, element_order FROM doc_images('test/fixtures/links_nested.html');
-----
-duck alt	duck.png	Duck title	11

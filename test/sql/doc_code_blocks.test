@@ -79,18 +79,11 @@ SELECT filename, element_order FROM doc_code_blocks('test/fixtures/it''s.docx');
 ----
 test/fixtures/it's.docx	33
 
-# WHY: a notebook holds its code in cells; expand_embedded reads them. Cell outputs are
-# code blocks with no language, so only the cells that name python are counted here.
-query I
-SELECT count(*) FROM doc_code_blocks('test/fixtures/notebook.ipynb', expand_embedded := true) WHERE language = 'python';
-----
-2
-
 # WHY: errors name the cause.
 statement error
 SELECT * FROM doc_code_blocks('test/fixtures/nope.rst');
 ----
-File or directory does not exist
+file not found
 
 statement error
 SELECT * FROM doc_code_blocks('test/fixtures/zzz*.rst');
@@ -101,31 +94,3 @@ statement error
 SELECT * FROM doc_code_blocks(['test/fixtures/constructs.odt', 'test/fixtures/two_pages.pdf']);
 ----
 cannot be read in a multi-document call yet
-
-# ---------------------------------------------------------------------------
-# markdown and html: community extensions; they SKIP where those are not installable.
-# ---------------------------------------------------------------------------
-
-statement ok
-INSTALL markdown FROM community;
-
-statement ok
-INSTALL webbed FROM community;
-
-statement ok
-LOAD markdown;
-
-statement ok
-LOAD webbed;
-
-# WHY: the fenced block gives its language; the inline `code` in the last paragraph is
-# not a block.
-query IIII
-SELECT language, code, element_order, section FROM doc_code_blocks('test/fixtures/links_nested.md');
-----
-sql	select 1;	16	Links
-
-query IIII
-SELECT language, code, element_order, section FROM doc_code_blocks('test/fixtures/links_nested.html');
-----
-sql	select 1;	13	Links

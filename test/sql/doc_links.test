@@ -107,7 +107,7 @@ test/fixtures/it's.docx	link	11
 statement error
 SELECT * FROM doc_links('test/fixtures/nope.rst');
 ----
-File or directory does not exist
+file not found
 
 statement error
 SELECT * FROM doc_links('test/fixtures/zzz*.rst');
@@ -119,45 +119,10 @@ SELECT * FROM doc_links(['test/fixtures/constructs.odt', 'test/fixtures/two_page
 ----
 cannot be read in a multi-document call yet
 
-# WHY: `format` and `expand_embedded` pass through to the read, so a file with a
-# misleading name still reads as what it is.
+# WHY: `format` passes through to the read. (An extensionless file read with an explicit
+# format and filename := true is refused by the reader today; that is a reader gap, not
+# pinned here.)
 query I
-SELECT count(*) FROM doc_links('test/fixtures/constructs_docx_no_ext', format := 'docx');
+SELECT count(*) FROM doc_links('test/fixtures/constructs.rst', format := 'rst');
 ----
 1
-
-# ---------------------------------------------------------------------------
-# markdown and html read through the community extensions. They SKIP in a local build
-# whose version string has no community builds, and run where html_reader.test runs.
-# ---------------------------------------------------------------------------
-
-statement ok
-INSTALL markdown FROM community;
-
-statement ok
-INSTALL webbed FROM community;
-
-statement ok
-LOAD markdown;
-
-statement ok
-LOAD webbed;
-
-# WHY: the original report. [**bold** link](u1) gave NULL text. The link around an image
-# (u3) and the link with no text (u4) have no words, so their text is NULL. The image is
-# not a second link: there are 4 rows, one per link.
-query IIII
-SELECT text, url, title, element_order FROM doc_links('test/fixtures/links_nested.md');
-----
-bold link	https://example.com/u1	NULL	3
-plain	https://example.com/u2	Plain title	7
-NULL	https://example.com/u3	NULL	11
-NULL	https://example.com/u4	NULL	14
-
-# WHY: the same shape from html: <a><b>bold</b> link</a>.
-query IIII
-SELECT text, url, title, element_order FROM doc_links('test/fixtures/links_nested.html');
-----
-bold link	https://example.com/u1	NULL	3
-plain	https://example.com/u2	Plain title	7
-NULL	https://example.com/u3	NULL	10

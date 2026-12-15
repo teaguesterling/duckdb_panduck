@@ -1,0 +1,131 @@
+# name: test/sql/doc_code_blocks.test
+# description: doc_code_blocks over a path, a glob or a list: blocks only, language attribute, section, errors
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. doc_code_blocks answers "which code does this document hold, in which language,
+# under which heading". Blocks only: an inline `code` run is not a block. `language` is
+# the `language` attribute only, never the class: docx gives class `source-code`, which
+# is a style name and not a language. The ATTACH `code` view calls it.
+# ---------------------------------------------------------------------------
+
+# WHY: column names, order and types are the contract. `section` is last.
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_code_blocks('test/fixtures/constructs.rst'));
+----
+filename	VARCHAR
+language	VARCHAR
+code	VARCHAR
+element_order	INTEGER
+section	VARCHAR
+
+# WHY: rst has a python block and an indented block with no language. The inline code in
+# the paragraph above them is not a row: there are two rows, not three.
+query IIIII
+SELECT filename, language, replace(code, chr(10), '|'), element_order, section FROM doc_code_blocks('test/fixtures/constructs.rst');
+----
+test/fixtures/constructs.rst	python	def hello():|return 1	31	Heading Three
+test/fixtures/constructs.rst	NULL	an indented code block	32	Heading Three
+
+query IIII
+SELECT language, replace(code, chr(10), '|'), element_order, section FROM doc_code_blocks('test/fixtures/constructs.textile');
+----
+python	def hello():|    return 1	28	Heading Three
+NULL	an indented code block	29	Heading Three
+
+query IIII
+SELECT language, code, element_order, section FROM doc_code_blocks('test/fixtures/handwritten.org');
+----
+python	print("hi")	15	Heading Two
+
+# WHY: docx marks code with the class `source-code` and no language. The language must
+# be NULL: coalescing the class would put a style name in a language column.
+query IIII
+SELECT language, replace(code, chr(10), '|'), element_order, section FROM doc_code_blocks('test/fixtures/constructs.docx');
+----
+NULL	def hello():|    return 1|an indented code block	33	Heading Three
+
+# WHY: a document with no code gives no rows.
+query I
+SELECT count(*) FROM doc_code_blocks('test/fixtures/attach_names.rst');
+----
+0
+
+# WHY: a glob gives the rows of every match, ordered by filename and element_order. The
+# pattern takes docx, odt, rst and textile only: html and md need their extensions.
+query IIII
+SELECT filename, language, element_order, section FROM doc_code_blocks('test/fixtures/constructs.[dort]*');
+----
+test/fixtures/constructs.docx	NULL	33	Heading Three
+test/fixtures/constructs.odt	NULL	33	Heading Three
+test/fixtures/constructs.rst	python	31	Heading Three
+test/fixtures/constructs.rst	NULL	32	Heading Three
+test/fixtures/constructs.textile	python	28	Heading Three
+test/fixtures/constructs.textile	NULL	29	Heading Three
+
+# WHY: a list works as a glob does.
+query II
+SELECT filename, element_order FROM doc_code_blocks(['test/fixtures/handwritten.org', 'test/fixtures/constructs.rst']);
+----
+test/fixtures/constructs.rst	31
+test/fixtures/constructs.rst	32
+test/fixtures/handwritten.org	15
+
+# WHY: a path with a quote reaches the reader as one path.
+query II
+SELECT filename, element_order FROM doc_code_blocks('test/fixtures/it''s.docx');
+----
+test/fixtures/it's.docx	33
+
+# WHY: a notebook holds its code in cells; expand_embedded reads them. Cell outputs are
+# code blocks with no language, so only the cells that name python are counted here.
+query I
+SELECT count(*) FROM doc_code_blocks('test/fixtures/notebook.ipynb', expand_embedded := true) WHERE language = 'python';
+----
+2
+
+# WHY: errors name the cause.
+statement error
+SELECT * FROM doc_code_blocks('test/fixtures/nope.rst');
+----
+File or directory does not exist
+
+statement error
+SELECT * FROM doc_code_blocks('test/fixtures/zzz*.rst');
+----
+no files matched
+
+statement error
+SELECT * FROM doc_code_blocks(['test/fixtures/constructs.odt', 'test/fixtures/two_pages.pdf']);
+----
+cannot be read in a multi-document call yet
+
+# ---------------------------------------------------------------------------
+# markdown and html: community extensions; they SKIP where those are not installable.
+# ---------------------------------------------------------------------------
+
+statement ok
+INSTALL markdown FROM community;
+
+statement ok
+INSTALL webbed FROM community;
+
+statement ok
+LOAD markdown;
+
+statement ok
+LOAD webbed;
+
+# WHY: the fenced block gives its language; the inline `code` in the last paragraph is
+# not a block.
+query IIII
+SELECT language, code, element_order, section FROM doc_code_blocks('test/fixtures/links_nested.md');
+----
+sql	select 1;	16	Links
+
+query IIII
+SELECT language, code, element_order, section FROM doc_code_blocks('test/fixtures/links_nested.html');
+----
+sql	select 1;	13	Links

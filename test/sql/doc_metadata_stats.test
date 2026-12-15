@@ -60,10 +60,10 @@ SELECT count(*) FROM doc_metadata('test/fixtures/metadata_none.rst');
 
 # WHY: the counts of the fixture, and the words of the text: the title block and the
 # metadata are not words of the text (19 = what a reader sees).
-query IIIIIIII
+query IIIIIII
 SELECT * EXCLUDE (filename) FROM doc_stats('test/fixtures/metadata_stats.tex');
 ----
-17	2	1	2	0	0	0	19
+17	2	1	2	0	0	19
 
 # WHY: a file with no links still has a row (doc_links gives none), and a file with no
 # text has 0 words, not NULL.

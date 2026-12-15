@@ -181,8 +181,8 @@ SELECT count(*) FROM (DESCRIBE SELECT * FROM read_panduck_doc('test/fixtures/two
 ----
 8
 
-# PDF IS THE ONE SPECIAL-CASED DISPATCH BRANCH THAT PROJECTS `filename`. Every other one --
-# pandoc, toml, yaml, zim, the text and code fallbacks -- accepted filename := true and
+# PDF, TOML AND YAML ARE THE SPECIAL-CASED DISPATCH BRANCHES THAT PROJECT `filename`. Every
+# other one -- pandoc, zim, the text and code fallbacks -- accepted filename := true and
 # silently returned seven columns, and dispatch now refuses those by name. This assertion is
 # the other half of that guard: it is what stops the refusal from being widened into a
 # refusal of a case that works.

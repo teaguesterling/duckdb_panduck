@@ -403,6 +403,36 @@ void CheckLookupDoesNotWalkTheDirectory() {
 	                           std::to_string(used) + " ByteSource reads; a walk per read costs about 16 each");
 }
 
+//! A TRUNCATED ARCHIVE THE LIBRARY CAN RECOVER MUST STILL GIVE UP ITS MEMBERS. With the end
+//! record cut off, minizip-ng rebuilds the directory from the local headers, and its
+//! mz_zip_goto_entry then refuses positions the rebuilt directory reaches (it keeps the
+//! size of the directory it failed to read). The index holds those positions, so a
+//! read by position lost members that minizip-ng's own name lookup finds. An
+//! interrupted EPUB or docx download is this case. The last member of three is the
+//! one that fails; the first is always reachable.
+void CheckRecoveredArchiveReadsAllMembers() {
+	std::vector<std::pair<std::string, std::string>> members;
+	members.push_back(std::make_pair(std::string("one.xml"), std::string(300, '1')));
+	members.push_back(std::make_pair(std::string("two.xml"), std::string(300, '2')));
+	members.push_back(std::make_pair(std::string("three.xml"), std::string(300, '3')));
+	const std::string whole = BuildStoredZip(members);
+	// Cut inside the end record (22 bytes), and cut inside the central directory.
+	const size_t directory_start = 3 * (30 + 300) + 7 + 7 + 9;
+	const size_t cuts[] = {whole.size() - 22, directory_start + 100};
+	for (size_t c = 0; c < sizeof(cuts) / sizeof(cuts[0]); c++) {
+		const std::string bytes = whole.substr(0, cuts[c]);
+		::panduck::MemorySource source(bytes, "truncated");
+		::panduck::ZipContainer zip(source);
+		const std::string label = "cut at " + std::to_string(cuts[c]);
+		CHECK_MSG(zip.IsOpen(), label + " -- not opened");
+		std::string out;
+		CHECK_MSG(zip.Read("three.xml", out), label + " -- last member lost");
+		CHECK_EQ(out, std::string(300, '3'));
+		CHECK_MSG(zip.Read("one.xml", out), label + " -- first member lost");
+		CHECK_EQ(out, std::string(300, '1'));
+	}
+}
+
 } // namespace
 
 void RunByteSourceTests() {
@@ -447,6 +477,7 @@ void RunByteSourceTests() {
 	CheckReadsAreBuffered();
 	CheckLookupRules();
 	CheckLookupDoesNotWalkTheDirectory();
+	CheckRecoveredArchiveReadsAllMembers();
 }
 
 } // namespace panduck_test

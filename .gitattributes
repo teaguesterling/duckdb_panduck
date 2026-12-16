@@ -1,0 +1,2 @@
+test/fixtures/metadata_crlf.* -text
+test/fixtures/metadata_cr.* -text

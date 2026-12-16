@@ -316,12 +316,23 @@ bool ZipContainer::Read(const char *member, std::string &out) {
 	// the zip refills that record in place when it moves. goto_first_entry makes the
 	// reader hold the pointer (BuildIndex leaves it null after its last step); the zip
 	// then moves to the member. This leans on minizip-ng 4.0.7 internals (the pinned
-	// version, vcpkg_ports/minizip-ng); test/sql/zip_*.test and the fixtures of every zip
-	// format would show a different pointer behaviour as changed rows or errors.
+	// version, vcpkg_ports/minizip-ng); the fixtures of every zip format and the
+	// recovered-archive test in test_byte_source.cpp would show a different behaviour.
+	//
+	// WHEN THE POSITION CANNOT BE TRUSTED, fall back to the library's own walk
+	// (mz_zip_reader_locate_entry), which is what the container did before the index.
+	// A truncated archive that minizip-ng recovers has a rebuilt directory, and
+	// mz_zip_goto_entry refuses positions past the directory size it kept from the
+	// failed first read; the walk makes no such check.
 	void *zip = nullptr;
 	if (mz_zip_reader_get_zip_handle(impl->reader, &zip) != MZ_OK ||
-	    mz_zip_reader_goto_first_entry(impl->reader) != MZ_OK || mz_zip_goto_entry(zip, found->second) != MZ_OK) {
+	    mz_zip_reader_goto_first_entry(impl->reader) != MZ_OK) {
 		return false;
+	}
+	if (mz_zip_goto_entry(zip, found->second) != MZ_OK) {
+		if (mz_zip_reader_locate_entry(impl->reader, member, 1) != MZ_OK) {
+			return false;
+		}
 	}
 	int32_t length = mz_zip_reader_entry_save_buffer_length(impl->reader);
 	if (length < 0) {

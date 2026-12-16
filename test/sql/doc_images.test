@@ -26,13 +26,13 @@ SELECT * FROM doc_images('test/fixtures/constructs.rst');
 ----
 test/fixtures/constructs.rst	A caption	pic.png	NULL	36
 
-# WHY: docx and odt hold an image row with an address from the package. The alt text is
-# not read by those readers today (a reader gap, not tested here), so only the address
-# and the order are pinned.
-query II
-SELECT url, element_order FROM doc_images('test/fixtures/constructs.docx');
+# WHY: docx and odt hold an image row with an address from the package. The docx reader
+# gives the alt text (wp:docPr descr). constructs.odt has no svg:desc, so only its address
+# and order are pinned here; docx_alt_text.test and odt_alt_text.test pin the alt text.
+query III
+SELECT alt_text, url, element_order FROM doc_images('test/fixtures/constructs.docx');
 ----
-media/rId21.png	35
+A caption	media/rId21.png	35
 
 query II
 SELECT url, element_order FROM doc_images('test/fixtures/constructs.odt');
@@ -50,7 +50,7 @@ SELECT count(*) FROM doc_images('test/fixtures/attach_names.rst');
 query IIII
 SELECT filename, alt_text, url, element_order FROM doc_images('test/fixtures/constructs.[dor]*');
 ----
-test/fixtures/constructs.docx	NULL	media/rId21.png	35
+test/fixtures/constructs.docx	A caption	media/rId21.png	35
 test/fixtures/constructs.odt	NULL	Pictures/0.png	35
 test/fixtures/constructs.rst	A caption	pic.png	36
 

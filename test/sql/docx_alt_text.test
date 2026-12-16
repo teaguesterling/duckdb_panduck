@@ -1,0 +1,77 @@
+# name: test/sql/docx_alt_text.test
+# description: read_docx_blocks() gives an image its alt text (content) and title (attributes['title'])
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. An image's alt text is the one line of prose a reader of the table gets about it:
+# doc_images, the ATTACH `images` view and any accessibility check read it from the
+# image row's `content`, and the title from attributes['title']. The markdown, html and
+# epub readers put them there. This reader left both NULL, so the same picture had alt
+# text in a .md file and none in the .docx made from it.
+#
+# DOCX keeps them on <wp:docPr descr="..." title="...">. test/fixtures/alt_text.docx
+# holds one image per case, made by make_alt_text_docx.py. The case label before each
+# image is the paragraph above it.
+# ---------------------------------------------------------------------------
+
+# WHY: the alt text and the title reach the image row, whichever of them is present.
+query IIII
+SELECT element_order, replace(content, chr(10), '|'), attributes['title'], attributes['src']
+FROM read_docx_blocks('test/fixtures/alt_text.docx') WHERE element_type = 'image' ORDER BY element_order;
+----
+2	Alt only	NULL	media/rId20.png
+5	NULL	Title only	media/rId20.png
+8	Alt both	Title both	media/rId20.png
+11	NULL	NULL	media/rId20.png
+14	NULL	NULL	media/rId20.png
+17	Fish & chips <b> "quoted" café 鴨	Ünï & <t>	media/rId20.png
+20	first line|second line	NULL	media/rId20.png
+23	First of two	NULL	media/rId20.png
+24	Second of two	T2	media/rId20.png
+
+# WHY: an image with no alt text and no title keeps the row it had: no `title` key is
+# added. This also covers descr="" and title="": an empty string is no text, so NULL and
+# no key, as the epub reader treats alt="".
+query IT
+SELECT element_order, map_keys(attributes)::VARCHAR
+FROM read_docx_blocks('test/fixtures/alt_text.docx') WHERE element_type = 'image' AND element_order IN (11, 14) ORDER BY element_order;
+----
+11	[src]
+14	[src]
+
+# WHY: a new value must not move any row. Same element_order and element_type before and
+# after: the paragraph that holds an image keeps content NULL (the alt text is the
+# image's, not the paragraph's), and no row is added or lost.
+query I
+SELECT count(*) FROM read_docx_blocks('test/fixtures/alt_text.docx') WHERE element_type = 'paragraph' AND content IS NULL;
+----
+8
+
+query II
+SELECT count(*), max(element_order) FROM read_docx_blocks('test/fixtures/alt_text.docx');
+----
+29	28
+
+# WHY (decision, no code): an image inside a table cell has no row today. The table row
+# holds the cell text only, so the image and its alt text are not reported. The test pins
+# today's row so a change to it is deliberate.
+query IT
+SELECT element_order, content FROM read_docx_blocks('test/fixtures/alt_text.docx') WHERE element_type = 'table';
+----
+26	{"headers":[],"rows":[["cell text",""]]}
+
+# WHY: the existing fixture. constructs.docx has descr="A caption" and an empty title.
+query TTT
+SELECT element_type, content, attributes['title'] FROM read_docx_blocks('test/fixtures/constructs.docx') WHERE element_type = 'image';
+----
+image	A caption	NULL
+
+# WHY: doc_images reads the same values.
+query IIII
+SELECT alt_text, title, url, element_order FROM doc_images('test/fixtures/alt_text.docx') ORDER BY element_order LIMIT 3;
+----
+Alt only	NULL	media/rId20.png	2
+NULL	Title only	media/rId20.png	5
+Alt both	Title both	media/rId20.png	8

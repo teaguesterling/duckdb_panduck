@@ -158,3 +158,48 @@ statement error
 SELECT * FROM doc_sections('test/fixtures/sections_cases.tex', content := NULL);
 ----
 cannot use NULL as argument for "content"
+
+# ---------------------------------------------------------------------------
+# A NULL path in a list is named as one, in every doc_* function that takes a list. doc_sections
+# said "panduck:  (unknown) cannot be read in a multi-document call yet", with an empty name,
+# because the NULL was quoted to '' before the read could refuse it.
+# ---------------------------------------------------------------------------
+statement error
+SELECT * FROM doc_sections(['test/fixtures/sections_cases.tex', NULL]);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT * FROM doc_sections([NULL, 'test/fixtures/sections_cases.tex'], content := true);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT * FROM read_panduck_doc(['test/fixtures/sections_cases.tex', NULL]);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT * FROM doc_links(['test/fixtures/sections_cases.tex', NULL]);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT * FROM doc_images(['test/fixtures/sections_cases.tex', NULL]);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT * FROM doc_code_blocks(['test/fixtures/sections_cases.tex', NULL]);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT * FROM doc_metadata(['test/fixtures/sections_cases.tex', NULL]);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT * FROM doc_stats(['test/fixtures/sections_cases.tex', NULL]);
+----
+a multi-document source contains a NULL path

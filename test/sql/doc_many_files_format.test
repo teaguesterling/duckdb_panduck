@@ -1,0 +1,131 @@
+# name: test/sql/doc_many_files_format.test
+# description: an explicit format is refused by name when a call resolves to two or more files
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. In a many-file call each file is read by its own extension. `format :=` used to be
+# dropped without a word for two or more files, so doc_toc(['c.md', 'm1.html'], format := 'html')
+# read c.md as markdown, and with one file it read it as html: the result changed with the list
+# length. The call now fails by name. One file (a path, a one-element list, a path listed twice)
+# keeps honouring format; 'auto' is the default and is accepted. read_panduck_doc is not changed.
+# ---------------------------------------------------------------------------
+
+statement ok
+INSTALL duck_block_utils FROM community;
+
+statement ok
+LOAD duck_block_utils;
+
+statement error
+SELECT * FROM doc_toc(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex', filename := true);
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_toc('test/fixtures/*section*.tex', format := 'latex', filename := true);
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'Alpha', format := 'latex', filename := true);
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_section('test/fixtures/*section*.tex', 'Alpha', format := 'latex', filename := true);
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_search_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'text', format := 'latex', filename := true);
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_search_sections('test/fixtures/*section*.tex', 'text', format := 'latex', filename := true);
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_links(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_links('test/fixtures/*section*.tex', format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_images(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_images('test/fixtures/*section*.tex', format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_code_blocks(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_code_blocks('test/fixtures/*section*.tex', format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_metadata(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_metadata('test/fixtures/*section*.tex', format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_stats(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_stats('test/fixtures/*section*.tex', format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_sections('test/fixtures/*section*.tex', format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+# 'auto' is accepted for several files
+query I
+SELECT count(*) > 0 FROM doc_toc(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'auto', filename := true);
+----
+true
+
+# one file keeps honouring format: a one-element list, a path listed twice, and a plain path
+query I
+SELECT count(*) > 0 FROM doc_toc(['test/fixtures/sections_cases.tex'], format := 'latex', filename := true);
+----
+true
+
+query I
+SELECT count(*) > 0 FROM doc_toc(['test/fixtures/sections_cases.tex', 'test/fixtures/sections_cases.tex'], format := 'latex', filename := true);
+----
+true
+
+query I
+SELECT count(*) > 0 FROM doc_stats('test/fixtures/sections_cases.tex', format := 'latex');
+----
+true

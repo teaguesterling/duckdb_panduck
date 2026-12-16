@@ -221,3 +221,50 @@ SELECT panduck_table_cells(NULL) IS NULL, panduck_table_cells('not json'), pandu
        panduck_table_cells('{"headers":"x"}'), panduck_table_cells('{"headers":[],"rows":[]}') = '';
 ----
 true	not json	[1]	{"headers":"x"}	true
+
+# ---------------------------------------------------------------------------
+# SMALL FINDINGS OF THE REVIEW (N1 to N4), each red before its fix.
+# ---------------------------------------------------------------------------
+
+# WHY (N1): a byte order mark at the start of a yaml file is not a part of the first key.
+query IIII
+SELECT key, value, length(key), contains(key, chr(65279)) FROM doc_metadata('test/fixtures/metadata_bom.yaml');
+----
+a	1	1	false
+b	2	1	false
+
+# WHY (N2): a file can end its lines with CR only (old Mac). Each line is a pair, as with LF.
+query IIII
+SELECT key, value, length(value), contains(key || value, chr(13)) FROM doc_metadata('test/fixtures/metadata_cr.yaml');
+----
+a	1	1	false
+b	2	1	false
+c	3	1	false
+
+# WHY (N3): in a single-quoted key or value, two quotes are one quote (YAML). A double-quoted
+# value keeps its quotes inside as they are, and an empty single-quoted value is empty.
+query II
+SELECT key, value FROM doc_metadata('test/fixtures/metadata_quotes.yaml');
+----
+it's	it's a "q"
+d	x ''y''
+plain	a
+empty	(empty)
+
+# WHY (N4): the CR tests above read a fixture whose line ends are the point. If a checkout or
+# an editor turns them into LF, the tests cannot tell. This counts the CR bytes in the files
+# themselves: 3 in each yaml fixture, 2 in the markdown one. .gitattributes marks them -text.
+query III
+SELECT (SELECT length(content) - length(replace(content, chr(13), '')) FROM read_text('test/fixtures/metadata_crlf.yaml')),
+       (SELECT length(content) - length(replace(content, chr(13), '')) FROM read_text('test/fixtures/metadata_cr.yaml')),
+       (SELECT length(content) - length(replace(content, chr(13), '')) FROM read_text('test/fixtures/metadata_crlf.md'));
+----
+3	3	2
+
+# WHY (N5): panduck_table_cells on a normal table gives each header cell and each row cell on
+# its own line, in order, and a cell with a space stays one line.
+query I
+SELECT panduck_table_cells('{"headers":["a","b"],"rows":[["c d","e"],["f","g"]]}')
+       = 'a' || chr(10) || 'b' || chr(10) || 'c d' || chr(10) || 'e' || chr(10) || 'f' || chr(10) || 'g' || chr(10);
+----
+true

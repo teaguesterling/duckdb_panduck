@@ -1187,16 +1187,19 @@ void RegisterScan(ClientContext &, TableFunctionInput &input, DataChunk &output)
 // signatures against what those macros need, which is a separate change from
 // this rename.
 
-const DefaultTableMacro DOC_TOC_MACRO = {DEFAULT_SCHEMA,
-                                         "doc_toc",
-                                         {"src", nullptr},
-                                         {{"format", "'auto'"},
-                                          // Threaded so a notebook is navigable. Without it doc_toc on an .ipynb
-                                          // returns 0 rows -- the headings sit inside a raw markdown cell, which
-                                          // is exactly what expansion discharges.
-                                          {"expand_embedded", "false"},
-                                          {nullptr, nullptr}},
-                                         R"SQL(
+//! The one-document macro: what doc_toc was before `filename`. doc_toc (below) calls it, once for
+//! the default call and once per file for filename := true. A macro cannot call itself, so the
+//! many-file call needs this name.
+const DefaultTableMacro DOC_TOC_ONE_MACRO = {DEFAULT_SCHEMA,
+                                             "panduck_doc_toc_one",
+                                             {"src", nullptr},
+                                             {{"format", "'auto'"},
+                                              // Threaded so a notebook is navigable. Without it doc_toc on an .ipynb
+                                              // returns 0 rows -- the headings sit inside a raw markdown cell, which
+                                              // is exactly what expansion discharges.
+                                              {"expand_embedded", "false"},
+                                              {nullptr, nullptr}},
+                                             R"SQL(
 SELECT * FROM query(
     -- GUARDED HERE, NOT INHERITED FROM read_panduck_doc, because this macro does not pass
     -- `format` along as a VALUE -- it renders it into SQL text through panduck_quote, which
@@ -1274,6 +1277,57 @@ SELECT * FROM query(
          ') b))) AS t)'
     END
 )
+)SQL"};
+
+const DefaultTableMacro DOC_TOC_MACRO = {
+    DEFAULT_SCHEMA,
+    "doc_toc",
+    {"src", nullptr},
+    {{"format", "'auto'"}, {"expand_embedded", "false"}, {"filename", "false"}, {nullptr, nullptr}},
+    R"SQL(
+SELECT * FROM query(
+    CASE WHEN filename IS NULL
+    THEN error('panduck: cannot use NULL as argument for "filename"')
+    WHEN filename
+    -- ONE READ OF ALL FILES, one call of the duck_block_utils function per file: see
+    -- panduck_doc_toc_many. The guards are the ones of panduck_doc_toc_one, with the same text.
+    THEN CASE WHEN list_bool_or(list_transform(panduck_source_list(src), lambda p: p IS NULL))
+              THEN error('panduck: a multi-document source contains a NULL path')
+              WHEN format IS NULL
+              THEN error('panduck: cannot use NULL as argument for "format"')
+              WHEN NOT panduck_ensure_extension('duck_block_utils')
+              THEN error('panduck: doc_toc needs the duck_block_utils extension (INSTALL duck_block_utils FROM community)')
+              WHEN NOT panduck_function_exists('duck_blocks_toc_structs')
+              THEN error('panduck: doc_toc needs duck_block_utils >= 3.0.0 (spec 1.2, or 6.5 on the retired line); the installed '
+                         'build has no duck_blocks_toc_structs. Run UPDATE EXTENSIONS, or see '
+                         'panduck_dependencies()')
+              ELSE 'SELECT * FROM panduck_doc_toc_many(' || panduck_src_lit(src) || ', ' || panduck_lit(format) ||
+                   ', ' || panduck_bool_lit(expand_embedded) || ')'
+         END
+    ELSE 'SELECT * FROM panduck_doc_toc_one(' || panduck_src_lit(src) || ', format := ' || panduck_lit(format) ||
+             ', expand_embedded := ' || panduck_bool_lit(expand_embedded) || ')'
+    END
+)
+)SQL"};
+
+//! The many-file call of doc_toc: ONE read of all files, then one call of the duck_block_utils function
+//! per file through a GROUP BY, as doc_sections does. `filename` is first; rows are sorted by filename and
+//! then by element_order, which is the order the function returns. A path listed twice is read once
+//! (panduck_doc_once_sql). The blocks go in as a struct of the seven fields: the filename column is not one of them.
+const DefaultTableMacro DOC_TOC_MANY_MACRO = {DEFAULT_SCHEMA,
+                                              "panduck_doc_toc_many",
+                                              {"srcs", "format", "expand_embedded", nullptr},
+                                              {{nullptr, nullptr}},
+                                              R"SQL(
+SELECT filename, (t).level AS level, (t).title AS title, (t).id AS id, (t).indent AS indent,
+       (t).element_order AS element_order
+FROM (SELECT filename,
+             unnest(duck_blocks_toc_structs(list(struct_pack(kind := kind, element_type := element_type,
+                 content := content, level := level, encoding := encoding, attributes := attributes,
+                 element_order := element_order) ORDER BY element_order))) AS t
+      FROM query(panduck_doc_once_sql(srcs, format, expand_embedded))
+      GROUP BY filename)
+ORDER BY filename, (t).element_order
 )SQL"};
 
 // The macro TABLE is version-neutral -- see panduck::PanduckMacro. DuckDB's own
@@ -1366,17 +1420,49 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      // The list is expanded ONCE: the one-element list [panduck_source_list(src)] is passed
      // to a lambda as `l`. A glob of 200 files cost 0.13 s more when it was expanded three
      // times. A NULL element is an error, as in read_panduck_doc: list_distinct would drop it.
+     // An explicit `format` is refused for two or more different files: read_panduck_doc ignores it
+     // there and reads each file by its extension, so the rows would change with the list length.
+     // One file (also a path listed twice) keeps it. A NULL format keeps its present error.
      "list_transform([panduck_source_list(src)], lambda l: "
      "  CASE WHEN list_bool_or(list_transform(l, lambda p: p IS NULL)) "
      "       THEN error('panduck: a multi-document source contains a NULL path') "
+     "       WHEN len(list_distinct(l)) > 1 AND format IS NOT NULL AND format <> 'auto' "
+     "       THEN error('panduck: format := ' || panduck_quote(format) || ' cannot be used with several files: each "
+     "file in a "
+     "many-file call is read by its extension. Make one call per file, or leave format out') "
      "       ELSE 'SELECT * FROM read_panduck_doc(' || "
      "         CASE WHEN len(list_distinct(l)) = 1 "
      "              THEN panduck_quote(list_distinct(l)[1]) "
      "              ELSE '[' || array_to_string(list_transform(list_sort(list_distinct(l)), "
      "                          lambda p: panduck_quote(p)), ', ') || ']' END || "
      "         ', format := ' || panduck_quote(format) || "
-     "         ', filename := true, expand_embedded := ' || coalesce(expand_embedded, false)::VARCHAR || ')' "
+     "         ', filename := true, expand_embedded := ' || coalesce(expand_embedded::BOOLEAN, false)::VARCHAR || ')' "
      "  END)[1]"},
+
+    // A VALUE AS SQL TEXT, KEEPING NULL. panduck_quote turns NULL into '', which would change what
+    // a macro that passes the value on does with it. These three keep the NULL, so the one-document
+    // macro sees what the caller wrote. A boolean is cast first: a text that is not one fails in
+    // the cast, and nothing of it reaches the SQL.
+    {DEFAULT_SCHEMA,
+     "panduck_lit",
+     {"x", nullptr},
+     {{nullptr, nullptr}},
+     "CASE WHEN x IS NULL THEN 'NULL::VARCHAR' ELSE panduck_quote(x) END"},
+    {DEFAULT_SCHEMA,
+     "panduck_bool_lit",
+     {"x", nullptr},
+     {{nullptr, nullptr}},
+     "CASE WHEN x IS NULL THEN 'NULL::BOOLEAN' ELSE x::BOOLEAN::VARCHAR END"},
+    // The source of a one-document call, as it resolves: one path as that path, else the list.
+    {DEFAULT_SCHEMA,
+     "panduck_src_lit",
+     {"src", nullptr},
+     {{nullptr, nullptr}},
+     "CASE WHEN src IS NULL THEN 'NULL::VARCHAR' ELSE "
+     "list_transform([panduck_source_list(src)], lambda l: "
+     "  CASE WHEN len(l) = 1 THEN panduck_lit(l[1]) "
+     "       ELSE '[' || array_to_string(list_transform(l, lambda p: panduck_lit(p)), ', ') || ']::VARCHAR[]' END)[1] "
+     "END"},
 
     // Build the UNION ALL that dispatch runs. One arm per path, joined in list
     // order.
@@ -1760,6 +1846,13 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      "       THEN error('panduck: a multi-document source contains a NULL "
      "path') "
      "       WHEN panduck_reader_function_for(p) IS NULL "
+     "            AND panduck_format_for(p) IN ('yaml', 'toml') "
+     "       THEN 'SELECT ''block'' AS kind, ''metadata'' AS element_type, content AS content, "
+     "1 AS level, ''' || panduck_format_for(p) || ''' AS encoding, "
+     "MAP {''role'': ''document''} AS attributes, 0 AS element_order' || "
+     "            CASE WHEN with_filename THEN ', ' || panduck_quote(p) || ' AS filename' "
+     "                 ELSE '' END || ' FROM read_text(' || panduck_quote(p) || ')' "
+     "       WHEN panduck_reader_function_for(p) IS NULL "
      "       THEN error('panduck: ' || p || ' (' || "
      "coalesce(panduck_format_for(p), 'unknown') || "
      "                  ') cannot be read in a multi-document call yet') "
@@ -2116,7 +2209,7 @@ ORDER BY b.element_order
 //! 72,000-block list: it ran out of memory at 6.1 GiB. A table macro with the same body
 //! matched duckeye's time and output.
 static const std::string DOC_SECTION_PATH_HEAD = R"SQL(
-WITH b AS MATERIALIZED (SELECT *, element_order AS src_order FROM read_panduck_doc(
+WITH b AS MATERIALIZED (SELECT *, element_order AS src_order, '' AS fn FROM read_panduck_doc(
     -- SINGLE DOCUMENT ONLY, refused by name rather than interleaved silently. This slices by
     -- element_order, which RESTARTS per document, so a glob or a list does not widen the
     -- section -- it stacks several documents at the same element_order values with no
@@ -2168,7 +2261,7 @@ WITH lst AS MATERIALIZED (SELECT CASE
          ELSE blocks END AS blocks_in),
 -- POSITION IS THE KEY, the block's own element_order is the answer. See DOC_SECTION_PATH_HEAD.
 b AS MATERIALIZED (SELECT x.kind, x.element_type, x.content, x.level, x.encoding, x.attributes,
-                          (i - 1)::INTEGER AS element_order, x.element_order AS src_order
+                          (i - 1)::INTEGER AS element_order, x.element_order AS src_order, '' AS fn
                    FROM (SELECT unnest(blocks_in) AS x, generate_subscripts(blocks_in, 1) AS i
                          FROM lst)),)SQL";
 
@@ -2205,29 +2298,29 @@ static const std::string DOC_BODY_CTE = R"SQL(
 --
 -- `body` IS MATERIALIZED for the reason documented on doc_search_sections: re-reading this
 -- document through several CTE references is the shape that returned zero rows on DuckDB v2.0.
-meta_roots AS (SELECT element_order AS r_o, coalesce(level, 1) AS r_l
+eod AS (SELECT fn, coalesce(max(element_order), 0) + 1 AS o FROM b GROUP BY fn),
+meta_roots AS (SELECT fn AS r_f, element_order AS r_o, coalesce(level, 1) AS r_l
                FROM b WHERE kind = 'value' OR element_type = 'metadata'),
 meta_next AS (SELECT l.r_l, n.element_order AS r_o,
                      min(CASE WHEN coalesce(n.level, 1) <= l.r_l THEN n.element_order END)
-                       OVER (PARTITION BY l.r_l ORDER BY n.element_order
+                       OVER (PARTITION BY l.r_f, l.r_l ORDER BY n.element_order
                              ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS nx
-              FROM (SELECT DISTINCT r_l FROM meta_roots) l CROSS JOIN b n),
-meta_spans AS (SELECT r.r_o AS m_s,
-                      coalesce(x.nx, (SELECT coalesce(max(element_order), 0) + 1 FROM b)) AS m_e
-               FROM meta_roots r JOIN meta_next x USING (r_l, r_o)),
+              FROM (SELECT DISTINCT r_f, r_l FROM meta_roots) l JOIN b n ON n.fn = l.r_f),
+meta_spans AS (SELECT r.r_o AS m_s, coalesce(x.nx, e.o) AS m_e
+               FROM meta_roots r JOIN meta_next x USING (r_l, r_o) JOIN eod e ON e.fn = r.r_f),
 body AS MATERIALIZED (SELECT b.* FROM b LEFT JOIN meta_spans s ON s.m_s = b.element_order
          QUALIFY coalesce(max(s.m_e) OVER (ORDER BY b.element_order ROWS UNBOUNDED PRECEDING),
                           b.element_order) <= b.element_order),)SQL";
 
-static const std::string DOC_SECTION_SPAN = DOC_BODY_CTE + R"SQL(
+static const std::string DOC_SECTION_CORE = DOC_BODY_CTE + R"SQL(
 -- ONE PAST THE LAST BLOCK, so an open-ended span (a section with no following heading at
--- its level or above) gets a real number instead of NULL. The NULL end is what forced the
--- old body's `... OR (SELECT o FROM stop) IS NULL` and it does not survive contact with
--- containment comparison, where NULL >= NULL is NULL rather than true.
-eod AS (SELECT coalesce(max(element_order), 0) + 1 AS o FROM b),
-hits AS (SELECT element_order AS o,
+-- its level or above) gets a real number instead of NULL: `eod`, in the body text above, has it
+-- once per file. The NULL end is what forced the old body's `... OR (SELECT o FROM stop) IS NULL`
+-- and it does not survive contact with containment comparison, where NULL >= NULL is NULL rather
+-- than true.
+hits AS (SELECT fn, element_order AS o,
                 coalesce(try_cast(attributes['heading_level'] AS INTEGER), 1) AS lvl,
-                row_number() OVER (ORDER BY element_order) AS rn
+                row_number() OVER (PARTITION BY fn ORDER BY element_order) AS rn
          FROM body
          WHERE element_type = 'heading'
            AND CASE lower(match)
@@ -2255,43 +2348,124 @@ hits AS (SELECT element_order AS o,
                END),
 -- EXACT KEEPS TAKING ONLY THE FIRST MATCH. Two headings can share a title, and exact mode
 -- returned just the first before this change; rn = 1 preserves that rather than quietly
--- turning a duplicated title into two spans.
-h AS (SELECT o, lvl FROM hits WHERE lower(match) IN ('contains', 'glob') OR rn = 1),
+-- turning a duplicated title into two spans. In a many-file call: the first match of EACH file.
+h AS (SELECT fn, o, lvl FROM hits WHERE lower(match) IN ('contains', 'glob') OR rn = 1),
 -- Each match's span ends at the nearest following heading of the SAME OR HIGHER level, so
--- a chapter carries its subsections. LEFT JOIN rather than the old correlated `stop`,
--- because there are now many spans and each needs its own end.
-spans AS (SELECT h.o AS s_o, coalesce(min(nxt.element_order), (SELECT o FROM eod)) AS e_o
-          FROM h LEFT JOIN body nxt
-            ON nxt.element_type = 'heading' AND nxt.element_order > h.o
-           AND coalesce(try_cast(nxt.attributes['heading_level'] AS INTEGER), 1) <= h.lvl
-          GROUP BY h.o),
+-- a chapter carries its subsections. NOT A RANGE JOIN of each match with every later heading of its
+-- file: with 20,000 matching headings in one file that pairs each match with each later one and ran out
+-- of memory in 8 GB. It is one windowed min per DISTINCT matched level and file, as `meta_next` is: `nxt`
+-- is the end a heading would have at that level, and a match reads its own row. The windows run over the
+-- body headings only (`bh`), so they cost the headings of the file times the few levels in use.
+--
+-- A SPAN NEVER LEAVES ITS FILE. In a many-file call the keys run on from one file to the next, so the
+-- next heading is looked for in the file of the match (the window partitions by fn), and an open end is
+-- that file's own end. For one file, fn is one constant.
+bh AS (SELECT fn, element_order AS o, coalesce(try_cast(attributes['heading_level'] AS INTEGER), 1) AS lvl
+       FROM body WHERE element_type = 'heading'),
+nxt AS (SELECT l.fn, l.lvl AS h_l, n.o,
+               min(CASE WHEN n.lvl <= l.lvl THEN n.o END)
+                 OVER (PARTITION BY l.fn, l.lvl ORDER BY n.o ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS nx
+        FROM (SELECT DISTINCT fn, lvl FROM h) l JOIN bh n ON n.fn = l.fn),
+spans AS (SELECT h.o AS s_o, coalesce(x.nx, e.o) AS e_o
+          FROM h JOIN nxt x ON x.fn = h.fn AND x.h_l = h.lvl AND x.o = h.o
+                 JOIN eod e ON e.fn = h.fn),
 -- DROP A SPAN CONTAINED BY ANOTHER MATCHED SPAN. The test is "contained by", not
--- "overlaps": two matches at the same level are disjoint and BOTH must survive. A strict
--- `<` on the start is enough because element_order is unique per block, so no two spans
--- share a start.
-keep AS (SELECT s.s_o, s.e_o FROM spans s
-         WHERE NOT EXISTS (SELECT 1 FROM spans p WHERE p.s_o < s.s_o AND p.e_o >= s.e_o))
--- src_order, not element_order: the head's key is not always the block's own number.
-SELECT b.kind, b.element_type, b.content, b.level, b.encoding, b.attributes, b.src_order AS element_order
+-- "overlaps": two matches at the same level are disjoint and BOTH must survive. A span is dropped when
+-- the running maximum of the ENDS of the spans that start before it is at or past its own end -- one
+-- window, in place of a self join of the spans. element_order is unique per block, so no two spans
+-- share a start. Across files nothing is dropped by mistake: a span ends at or before the first key of
+-- the next file, and the next file's spans start there or later.
+keep AS (SELECT s_o, e_o FROM (SELECT s_o, e_o,
+                                      max(e_o) OVER (ORDER BY s_o ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pm
+                               FROM spans)
+         WHERE pm IS NULL OR pm < e_o)
+)SQL";
+//! The closing SELECT is the one part the one-file and the many-file call do not share. `src_order` is
+//! the number each file shows; `element_order` is the key, unique over all files in a many-file call.
+static const std::string DOC_SECTION_TAIL = R"SQL(
 FROM body b
--- EXISTS, not a join: it emits each block at most once whatever the spans do. After the
--- containment drop they are disjoint and a join would agree, but this does not depend on
--- that argument holding.
-WHERE EXISTS (SELECT 1 FROM keep k WHERE b.element_order >= k.s_o AND b.element_order < k.e_o)
+-- A block is inside a kept span when the running maximum of the ends of the kept spans that start at or
+-- before it is past it. The kept spans are disjoint, so only the last one that started can reach it, and
+-- each block is emitted at most once. The join is an equality on the start: one row per block.
+LEFT JOIN keep k ON k.s_o = b.element_order
+QUALIFY coalesce(max(k.e_o) OVER (ORDER BY b.element_order ROWS UNBOUNDED PRECEDING), 0) > b.element_order
 ORDER BY b.element_order
 )SQL";
+//! The many-file head: all files read once, numbered file by file. `fn` is the file, `element_order` the
+//! key (unique over all files), `src_order` the number the file shows.
+static const std::string DOC_MANY_HEAD = R"SQL(
+WITH r AS MATERIALIZED (SELECT *, row_number() OVER (ORDER BY filename, element_order) - 1 AS k
+                        FROM query(panduck_doc_once_sql(srcs, format, expand_embedded))),
+b AS MATERIALIZED (SELECT kind, element_type, content, level, encoding, attributes,
+                          k::BIGINT AS element_order, element_order AS src_order, filename AS fn FROM r),)SQL";
+static const std::string DOC_ONE_COLS = R"SQL(
+-- src_order, not element_order: the head's key is not always the block's own number.
+SELECT b.kind, b.element_type, b.content, b.level, b.encoding, b.attributes, b.src_order AS element_order)SQL";
+static const std::string DOC_MANY_COLS = R"SQL(
+SELECT b.fn AS filename, b.kind, b.element_type, b.content, b.level, b.encoding, b.attributes,
+       b.src_order AS element_order)SQL";
+//! The same for doc_search_sections, whose closing SELECT reads the alias `t`.
+static const std::string DOC_MANY_COLS_T = R"SQL(
+SELECT t.fn AS filename, t.kind, t.element_type, t.content, t.level, t.encoding, t.attributes,
+       t.src_order AS element_order)SQL";
 
 // The strings above are complete before these are initialised: one translation unit
 // initialises in definition order, and every DefaultTableMacro below points into one.
+static const std::string DOC_SECTION_SPAN = DOC_SECTION_CORE + DOC_ONE_COLS + DOC_SECTION_TAIL;
 static const std::string DOC_SECTION_SQL = DOC_SECTION_PATH_HEAD + DOC_SECTION_SPAN;
 static const std::string DOC_SECTION_BLOCKS_SQL = DOC_SECTION_BLOCKS_HEAD + DOC_SECTION_SPAN;
+static const std::string DOC_SECTION_MANY_SQL = DOC_MANY_HEAD + DOC_SECTION_CORE + DOC_MANY_COLS + DOC_SECTION_TAIL;
 
-const DefaultTableMacro DOC_SECTION_MACRO = {
+//! The one-document macro: what doc_section was before `filename`. doc_section calls it, once for
+//! the default call and once per file for filename := true.
+const DefaultTableMacro DOC_SECTION_ONE_MACRO = {
     DEFAULT_SCHEMA,
-    "doc_section",
+    "panduck_doc_section_one",
     {"src", "section", nullptr},
     {{"format", "'auto'"}, {"match", "'exact'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
     DOC_SECTION_SQL.c_str()};
+
+//! The many-file call of doc_section: ONE read of all files. The head numbers the rows of all files in one
+//! run (file by file) so the span code, written for one file, finds a section's end by its key; `fn`
+//! keeps a section, a first match and a metadata subtree inside their own file. The key is not shown:
+//! each file shows its own element_order.
+const DefaultTableMacro DOC_SECTION_MANY_MACRO = {DEFAULT_SCHEMA,
+                                                  "panduck_doc_section_many",
+                                                  {"srcs", "section", "format", "match", "expand_embedded", nullptr},
+                                                  {{nullptr, nullptr}},
+                                                  DOC_SECTION_MANY_SQL.c_str()};
+
+const DefaultTableMacro DOC_SECTION_MACRO = {DEFAULT_SCHEMA,
+                                             "doc_section",
+                                             {"src", "section", nullptr},
+                                             {{"format", "'auto'"},
+                                              {"match", "'exact'"},
+                                              {"expand_embedded", "false"},
+                                              {"filename", "false"},
+                                              {nullptr, nullptr}},
+                                             R"SQL(
+SELECT * FROM query(
+    CASE WHEN filename IS NULL
+    THEN error('panduck: cannot use NULL as argument for "filename"')
+    WHEN filename
+    -- ONE READ OF ALL FILES: see panduck_doc_section_many. The errors keep the text of the one-file call.
+    THEN CASE WHEN list_bool_or(list_transform(panduck_source_list(src), lambda p: p IS NULL))
+              THEN error('panduck: a multi-document source contains a NULL path')
+              WHEN match IS NULL OR lower(match) NOT IN ('exact', 'contains', 'glob')
+              THEN error('panduck: doc_section match must be exact, contains or glob; ' ||
+                         coalesce(match, '<NULL>') || ' is not one of them')
+              WHEN format IS NULL
+              THEN error('panduck: cannot use NULL as argument for "format"')
+              ELSE 'SELECT * FROM panduck_doc_section_many(' || panduck_src_lit(src) || ', ' || panduck_lit(section) ||
+                   ', ' || panduck_lit(format) || ', ' || panduck_lit(match) || ', ' ||
+                   panduck_bool_lit(expand_embedded) || ')'
+         END
+    ELSE 'SELECT * FROM panduck_doc_section_one(' || panduck_src_lit(src) || ', ' || panduck_lit(section) ||
+             ', format := ' || panduck_lit(format) || ', match := ' || panduck_lit(match) ||
+             ', expand_embedded := ' || panduck_bool_lit(expand_embedded) || ')'
+    END
+)
+)SQL"};
 
 const DefaultTableMacro DOC_SECTION_BLOCKS_MACRO = {DEFAULT_SCHEMA,
                                                     "doc_section_blocks",
@@ -2347,7 +2521,7 @@ static const std::string DOC_SEARCH_PATH_HEAD = R"SQL(
 -- Found by the registry's test_against_latest job, which exists because the descriptor sets
 -- ref_next -- without it that job skips prerelease validation and passes green having never
 -- looked.
-WITH b AS MATERIALIZED (SELECT *, element_order AS src_order FROM read_panduck_doc(
+WITH b AS MATERIALIZED (SELECT *, element_order AS src_order, '' AS fn FROM read_panduck_doc(
     -- Same single-document guard, and for the same reason as doc_section: element_order
     -- restarts per document, so a glob interleaves two documents at the same values and
     -- every segment boundary below is computed across the seam.
@@ -2373,16 +2547,16 @@ WITH lst AS MATERIALIZED (SELECT CASE
                     coalesce(match, '<NULL>') || ' is not one of them')
          ELSE blocks END AS blocks_in),
 b AS MATERIALIZED (SELECT x.kind, x.element_type, x.content, x.level, x.encoding, x.attributes,
-                          (i - 1)::INTEGER AS element_order, x.element_order AS src_order
+                          (i - 1)::INTEGER AS element_order, x.element_order AS src_order, '' AS fn
                    FROM (SELECT unnest(blocks_in) AS x, generate_subscripts(blocks_in, 1) AS i
                          FROM lst)),)SQL";
 
-static const std::string DOC_SEARCH_SPAN = DOC_BODY_CTE + R"SQL(
+static const std::string DOC_SEARCH_CORE = DOC_BODY_CTE + R"SQL(
 -- SEGMENT KEY = the element_order of the nearest heading at or before this block, NULL for
 -- anything before the first one. Every heading opens a segment regardless of level, which
 -- is precisely "stops at the next heading of ANY level".
 t AS (SELECT *, max(CASE WHEN element_type = 'heading' THEN element_order END)
-                    OVER (ORDER BY element_order ROWS UNBOUNDED PRECEDING) AS seg
+                    OVER (PARTITION BY fn ORDER BY element_order ROWS UNBOUNDED PRECEDING) AS seg
       FROM body),
 -- The section's FLATTENED text: every block's content joined in order, so a phrase that
 -- straddles two blocks still selects the section. The heading's own text is part of the
@@ -2421,32 +2595,79 @@ t AS (SELECT *, max(CASE WHEN element_type = 'heading' THEN element_order END)
 --
 -- This was introduced BY the FILTER directly above and caught by the partition invariant
 -- rather than by any worked example: one flattening fix opened another bug one CTE away.
-segs AS (SELECT seg, coalesce(string_agg(content, ' ' ORDER BY element_order)
+segs AS (SELECT fn, seg, coalesce(string_agg(content, ' ' ORDER BY element_order)
                                 FILTER (WHERE content IS NOT NULL AND content <> ''), '') AS txt
-         FROM t GROUP BY seg),
+         FROM t GROUP BY fn, seg),
 -- contains (the default, unchanged) passes the pattern through, so % and _ are live; glob
 -- translates it first (#163).
-m AS (SELECT seg FROM segs
+m AS (SELECT fn, seg FROM segs
       WHERE txt ILIKE '%' || CASE WHEN lower(match) = 'glob' THEN panduck_glob_like(pattern) ELSE pattern END
                       || '%' ESCAPE '\')
--- src_order, not element_order: see DOC_SECTION_PATH_HEAD.
-SELECT t.kind, t.element_type, t.content, t.level, t.encoding, t.attributes, t.src_order AS element_order
+)SQL";
+static const std::string DOC_SEARCH_TAIL = R"SQL(
 FROM t
 -- IS NOT DISTINCT FROM, not `=`: the preamble and the no-headings document both key on
 -- NULL, and `NULL = NULL` would drop exactly the two cases this function exists to cover.
-WHERE EXISTS (SELECT 1 FROM m WHERE m.seg IS NOT DISTINCT FROM t.seg)
+-- The file is compared too: each file has its own preamble, and its own NULL key.
+WHERE EXISTS (SELECT 1 FROM m WHERE m.fn = t.fn AND m.seg IS NOT DISTINCT FROM t.seg)
 ORDER BY t.element_order
 )SQL";
+static const std::string DOC_SEARCH_SPAN = DOC_SEARCH_CORE + std::string(R"SQL(
+-- src_order, not element_order: see DOC_SECTION_PATH_HEAD.
+SELECT t.kind, t.element_type, t.content, t.level, t.encoding, t.attributes, t.src_order AS element_order)SQL") +
+                                           DOC_SEARCH_TAIL;
 
 static const std::string DOC_SEARCH_SECTIONS_SQL = DOC_SEARCH_PATH_HEAD + DOC_SEARCH_SPAN;
 static const std::string DOC_SEARCH_SECTIONS_BLOCKS_SQL = DOC_SEARCH_BLOCKS_HEAD + DOC_SEARCH_SPAN;
+static const std::string DOC_SEARCH_SECTIONS_MANY_SQL =
+    DOC_MANY_HEAD + DOC_SEARCH_CORE + DOC_MANY_COLS_T + DOC_SEARCH_TAIL;
 
-const DefaultTableMacro DOC_SEARCH_SECTIONS_MACRO = {
+//! The one-document macro: what doc_search_sections was before `filename`.
+const DefaultTableMacro DOC_SEARCH_SECTIONS_ONE_MACRO = {
     DEFAULT_SCHEMA,
-    "doc_search_sections",
+    "panduck_doc_search_sections_one",
     {"src", "pattern", nullptr},
     {{"format", "'auto'"}, {"match", "'contains'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
     DOC_SEARCH_SECTIONS_SQL.c_str()};
+
+//! The many-file call of doc_search_sections: one read, see DOC_SECTION_MANY_MACRO.
+const DefaultTableMacro DOC_SEARCH_SECTIONS_MANY_MACRO = {
+    DEFAULT_SCHEMA,
+    "panduck_doc_search_sections_many",
+    {"srcs", "pattern", "format", "match", "expand_embedded", nullptr},
+    {{nullptr, nullptr}},
+    DOC_SEARCH_SECTIONS_MANY_SQL.c_str()};
+
+const DefaultTableMacro DOC_SEARCH_SECTIONS_MACRO = {DEFAULT_SCHEMA,
+                                                     "doc_search_sections",
+                                                     {"src", "pattern", nullptr},
+                                                     {{"format", "'auto'"},
+                                                      {"match", "'contains'"},
+                                                      {"expand_embedded", "false"},
+                                                      {"filename", "false"},
+                                                      {nullptr, nullptr}},
+                                                     R"SQL(
+SELECT * FROM query(
+    CASE WHEN filename IS NULL
+    THEN error('panduck: cannot use NULL as argument for "filename"')
+    WHEN filename
+    THEN CASE WHEN list_bool_or(list_transform(panduck_source_list(src), lambda p: p IS NULL))
+              THEN error('panduck: a multi-document source contains a NULL path')
+              WHEN match IS NULL OR lower(match) NOT IN ('contains', 'glob')
+              THEN error('panduck: doc_search_sections match must be contains or glob; ' ||
+                         coalesce(match, '<NULL>') || ' is not one of them')
+              WHEN format IS NULL
+              THEN error('panduck: cannot use NULL as argument for "format"')
+              ELSE 'SELECT * FROM panduck_doc_search_sections_many(' || panduck_src_lit(src) || ', ' ||
+                   panduck_lit(pattern) || ', ' || panduck_lit(format) || ', ' || panduck_lit(match) || ', ' ||
+                   panduck_bool_lit(expand_embedded) || ')'
+         END
+    ELSE 'SELECT * FROM panduck_doc_search_sections_one(' || panduck_src_lit(src) || ', ' || panduck_lit(pattern) ||
+             ', format := ' || panduck_lit(format) || ', match := ' || panduck_lit(match) ||
+             ', expand_embedded := ' || panduck_bool_lit(expand_embedded) || ')'
+    END
+)
+)SQL"};
 
 const DefaultTableMacro DOC_SEARCH_SECTIONS_BLOCKS_MACRO = {DEFAULT_SCHEMA,
                                                             "doc_search_sections_blocks",
@@ -2594,14 +2815,17 @@ v AS (
 ),
 yl AS (
     SELECT filename, element_order, ln, rtrim(line, chr(13)) AS line
-    FROM (SELECT filename, element_order, unnest(string_split(content, chr(10))) AS line,
-                 unnest(generate_series(1, len(string_split(content, chr(10))))) AS ln
-          FROM b
-          WHERE element_type = 'metadata' AND encoding = 'yaml' AND NOT regexp_matches(content, '^\s*[{\[]'))
+    FROM (SELECT filename, element_order, unnest(parts) AS line, unnest(generate_series(1, len(parts))) AS ln
+          -- A byte order mark is not part of the first key; a line ends with CRLF, CR or LF.
+          FROM (SELECT filename, element_order,
+                       string_split_regex(CASE WHEN starts_with(content, chr(65279)) THEN substr(content, 2)
+                                               ELSE content END, '\r\n|\r|\n') AS parts
+                FROM b
+                WHERE element_type = 'metadata' AND encoding = 'yaml' AND NOT regexp_matches(content, '^\s*[{\[]')))
     WHERE NOT regexp_matches(line, '^(-(\s|$)|---|\.\.\.)')
 ),
 yk AS (
-    SELECT filename, element_order, ln,
+    SELECT filename, element_order, ln, line,
            CASE WHEN regexp_matches(line, '^"((?:[^"\\]|\\.)*)"[ \t]*:(?:[ \t]+(.*))?$')
                 THEN regexp_extract(line, '^"((?:[^"\\]|\\.)*)"[ \t]*:(?:[ \t]+(.*))?$', ['k', 'v'])
                 WHEN regexp_matches(line, '^''((?:[^'']|'''')*)''[ \t]*:(?:[ \t]+(.*))?$')
@@ -2612,8 +2836,12 @@ yk AS (
     FROM yl
 ),
 y AS (
-    SELECT filename, kv.k AS key,
-           trim(regexp_replace(trim(kv.v), '^"(.*)"$|^''(.*)''$', '\1\2')) AS value,
+    -- In single quotes, two quotes are one quote (YAML); in double quotes a quote stays as it is.
+    SELECT filename,
+           CASE WHEN starts_with(line, '''') THEN replace(kv.k, '''''', '''') ELSE kv.k END AS key,
+           CASE WHEN regexp_matches(trim(kv.v), '^''.*''$')
+                THEN trim(replace(regexp_replace(trim(kv.v), '^''(.*)''$', '\1'), '''''', ''''))
+                ELSE trim(regexp_replace(trim(kv.v), '^"(.*)"$', '\1')) END AS value,
            element_order, ln
     FROM yk WHERE kv IS NOT NULL
 )
@@ -2774,6 +3002,10 @@ SELECT * FROM query(
     THEN error('panduck: cannot use NULL as argument for "format"')
     WHEN content IS NULL
     THEN error('panduck: cannot use NULL as argument for "content"')
+    -- A NULL element is named as one, as in read_panduck_doc. Quoted below it would be '' and the
+    -- read would name an empty path.
+    WHEN list_bool_or(list_transform(panduck_source_list(src), lambda p: p IS NULL))
+    THEN error('panduck: a multi-document source contains a NULL path')
     WHEN NOT panduck_ensure_extension('duck_block_utils')
     THEN error('panduck: doc_sections needs the duck_block_utils extension (INSTALL duck_block_utils FROM community)')
     WHEN NOT panduck_function_exists('duck_blocks_sections_structs')
@@ -3529,10 +3761,11 @@ WITH needed AS (
     WHERE reader_ext IS NOT NULL AND reader_ext <> '' AND reader_ext NOT IN ('panduck', 'core')
     GROUP BY reader_ext
     UNION ALL
-    -- NOT A READER, so it has no registry row -- but doc_toc and doc_render call its
-    -- functions by name at runtime and fail without it. Listing only reader_ext would have
+    -- NOT A READER, so it has no registry row -- but doc_toc, doc_sections and doc_render
+    -- (text output) call its functions by name at runtime and fail without it. The list is every
+    -- function that checks for it with panduck_ensure_extension('duck_block_utils'). Listing only reader_ext would have
     -- reported panduck as needing nothing for its own doc_* namespace.
-    SELECT 'duck_block_utils', 'doc_toc, doc_render'
+    SELECT 'duck_block_utils', 'doc_render, doc_sections, doc_toc'
 )
 SELECT n.extension,
        n.required_for,
@@ -3985,11 +4218,30 @@ void RegisterReaderRegistry(ExtensionLoader &loader) {
 	                      {"SELECT * FROM panduck_register_doc_reader('custom', 'read_custom', "
 	                       "['.custom'])"});
 
-	for (auto *tm :
-	     {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO, &READ_PDF_BLOCKS_IMPL_MACRO,
-	      &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO, &DOC_SEARCH_SECTIONS_MACRO,
-	      &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO, &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO,
-	      &DOC_LINKS_MACRO, &DOC_IMAGES_MACRO, &DOC_CODE_BLOCKS_MACRO, &DOC_METADATA_MACRO, &DOC_STATS_MACRO}) {
+	for (auto *tm : {&READ_DOC_MACRO,
+	                 &READ_TABLE_MACRO,
+	                 &DOC_TOC_ONE_MACRO,
+	                 &DOC_TOC_MANY_MACRO,
+	                 &DOC_TOC_MACRO,
+	                 &DEPENDENCIES_MACRO,
+	                 &READ_PDF_BLOCKS_IMPL_MACRO,
+	                 &READ_PDF_BLOCKS_MACRO,
+	                 &DOC_SECTION_ONE_MACRO,
+	                 &DOC_SECTION_MANY_MACRO,
+	                 &DOC_SECTION_MACRO,
+	                 &DOC_CONTAINER_MACRO,
+	                 &DOC_SEARCH_SECTIONS_ONE_MACRO,
+	                 &DOC_SEARCH_SECTIONS_MANY_MACRO,
+	                 &DOC_SEARCH_SECTIONS_MACRO,
+	                 &DOC_SECTION_BLOCKS_MACRO,
+	                 &DOC_SEARCH_SECTIONS_BLOCKS_MACRO,
+	                 &DOC_READER_MACRO,
+	                 &DOC_READER_BLOCKS_MACRO,
+	                 &DOC_LINKS_MACRO,
+	                 &DOC_IMAGES_MACRO,
+	                 &DOC_CODE_BLOCKS_MACRO,
+	                 &DOC_METADATA_MACRO,
+	                 &DOC_STATS_MACRO}) {
 		auto info = DefaultTableFunctionGenerator::CreateTableMacroInfo(*tm);
 		loader.RegisterFunction(*info);
 	}

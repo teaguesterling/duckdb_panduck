@@ -109,7 +109,7 @@ true
 query II
 SELECT extension, required_for FROM panduck_dependencies() WHERE extension = 'duck_block_utils';
 ----
-duck_block_utils	doc_toc, doc_render
+duck_block_utils	doc_render, doc_sections, doc_toc
 
 # 'core' AND 'panduck' MUST NOT APPEAR. Neither is installable: 'core' is DuckDB's own
 # csv/parquet readers and has no duckdb_extensions() row, so it reported installed=false --

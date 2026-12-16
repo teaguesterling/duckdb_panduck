@@ -416,8 +416,9 @@ void CheckLookupDoesNotWalkTheDirectory() {
 //! size of the directory it failed to read). The index holds those positions, so a
 //! read by position lost members that minizip-ng's own name lookup finds. An
 //! interrupted EPUB or docx download is this case. The last member of three is the
-//! one that fails. (Reading another member after a recovered read returns the wrong
-//! member in minizip-ng itself, base included; the container keeps that, not fixes it.)
+//! one that fails. (A different fault is older than the index and stays: in a recovered
+//! archive some early members are not found by name, whatever the read order, before and
+//! after the index change. The data is in the file; the container does not fix that.)
 void CheckRecoveredArchiveReadsAllMembers() {
 	std::vector<std::pair<std::string, std::string>> members;
 	members.push_back(std::make_pair(std::string("one.xml"), std::string(300, '1')));

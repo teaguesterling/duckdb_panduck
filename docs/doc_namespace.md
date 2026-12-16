@@ -515,6 +515,62 @@ SELECT * FROM doc_stats(['test/fixtures/metadata_stats.tex', 'test/fixtures/meta
 - A missing file, a glob with no match and a `NULL` element in a list fail, as for
   `read_panduck_doc`. `expand_embedded := NULL` means false.
 
+## `doc_sections(src, content := false)`
+
+**One row per heading: its ids, its place in the outline, and the rows it covers.** It takes a
+path, a glob or a list, and `format := 'auto'` and `expand_embedded := false` as `doc_links` does,
+reads each file once, and puts `filename` first. It needs the `duck_block_utils` extension (3.0.0
+or later) for the ids and paths; the ATTACH `sections` view does not. Rows are sorted by `filename`
+and `start_order`.
+
+| Column | Meaning |
+|---|---|
+| `filename, section_id, section_path, parent_id, level, title` | from `duck_block_utils`; they equal `duck_blocks_sections` on the same file. `section_id` is unique in a file (`alpha`, `alpha-1`). `level` is the heading level, INTEGER |
+| `start_order` | the `element_order` of the heading |
+| `end_order` | the last row of the section **with its subsections** |
+| `content` | only with `content := true`: the section's **own** text |
+
+```
+SELECT section_id, parent_id, level, title, start_order, end_order
+FROM doc_sections('test/fixtures/sections_cases.tex');
+```
+
+| section_id | parent_id | level | title | start_order | end_order |
+|---|---|--:|---|--:|--:|
+| alpha | | 1 | Alpha | 1 | 4 |
+| skipped | alpha | 3 | Skipped | 3 | 4 |
+| alpha-1 | | 1 | Alpha | 5 | 6 |
+| the-bold-and-link-and-code | | 1 | The bold and link and code | 7 | 8 |
+| last | | 1 | Last | 9 | 9 |
+
+```
+SELECT start_order, content FROM doc_sections('test/fixtures/sections_cases.tex', content := true);
+```
+
+| start_order | content |
+|--:|---|
+| 1 | Alpha text. |
+| 3 | Skipped text. |
+| 5 | Dup text. |
+| 7 | Fmt text. |
+| 9 | |
+
+- **`end_order` covers the subsections, `content` does not.** `end_order` is the row before the
+  next heading of the same or a higher level, else the last row of the file: the rule of the ATTACH
+  `sections` view and of `doc_section`, so `Alpha` above ends at 4 and holds `Skipped`.
+  `content` is the text up to the next heading of any level, without the heading, so `Alpha` does
+  not repeat the text of `Skipped`. A section with no text of its own gives `''`.
+- **The default call does not read the text.** `content := true` adds one column and changes no
+  row. On a 10 MB markdown file (13 506 headings) it adds about 0.7 s to the 0.7 s of `doc_sections`.
+- A skipped level (h1, then h3) is not an error: the h3 has the h1 as its `parent_id`. Text before
+  the first heading belongs to no section. A document with no heading gives no rows.
+- A heading with bold, a link or inline code has the full title, as `doc_toc` gives it. An empty
+  heading has the title `''`.
+- `end_order` has no range self-join: 100 000 headings take 8 s over the read, 10 000 take 0.4 s, so the time
+  grows with the number of headings. Levels 1 to 9 are separate; a deeper heading ends at the next heading.
+- A `NULL` `format` or `content` is refused by name. A missing file and a glob with no match fail,
+  as for `read_panduck_doc`.
+
 ## `doc_reader(src, format := 'auto')` and `doc_reader_blocks(blocks)`
 
 **Reading mode: the page without its named chrome** (duckeye ask 5). It is taken from

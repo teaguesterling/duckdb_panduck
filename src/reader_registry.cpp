@@ -2734,12 +2734,10 @@ e AS (
     FROM n
 )
 )SQL";
-static const std::string DOC_SECTIONS_ROWS_SQL =
-    "WITH b AS (" + DOC_SECTIONS_B_HEAD + DOC_SECTIONS_B_TAIL + ")," + DOC_SECTIONS_MID +
-    "SELECT * FROM e ORDER BY filename, start_order";
-static const std::string DOC_SECTIONS_TEXT_SQL =
-    "WITH b AS MATERIALIZED (" + DOC_SECTIONS_B_HEAD + DOC_SECTIONS_B_HD + DOC_SECTIONS_B_TAIL + ")," +
-    DOC_SECTIONS_MID + R"SQL(,
+static const std::string DOC_SECTIONS_ROWS_SQL = "WITH b AS (" + DOC_SECTIONS_B_HEAD + DOC_SECTIONS_B_TAIL + ")," +
+                                                 DOC_SECTIONS_MID + "SELECT * FROM e ORDER BY filename, start_order";
+static const std::string DOC_SECTIONS_TEXT_SQL = "WITH b AS MATERIALIZED (" + DOC_SECTIONS_B_HEAD + DOC_SECTIONS_B_HD +
+                                                 DOC_SECTIONS_B_TAIL + ")," + DOC_SECTIONS_MID + R"SQL(,
 tx AS (
     SELECT filename, hd,
            duck_blocks_to_text(list(struct_pack(kind := kind, element_type := element_type, content := content,
@@ -2785,7 +2783,7 @@ SELECT * FROM query(
                'panduck_dependencies()')
     ELSE 'SELECT * FROM panduck_doc_sections_' || CASE WHEN content THEN 'text' ELSE 'rows' END || '([' ||
          array_to_string(list_transform(panduck_source_list(src), lambda p: panduck_quote(p)), ', ') || '], ' ||
-         panduck_quote(format) || ', ' || coalesce(expand_embedded, false)::VARCHAR || ')'
+         panduck_quote(format) || ', ' || coalesce(expand_embedded::BOOLEAN, false)::VARCHAR || ')'
     END
 )
 )SQL"};
@@ -3991,8 +3989,11 @@ void RegisterReaderRegistry(ExtensionLoader &loader) {
 	     {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO, &READ_PDF_BLOCKS_IMPL_MACRO,
 	      &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO, &DOC_SEARCH_SECTIONS_MACRO,
 	      &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO, &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO,
-	      &DOC_LINKS_MACRO, &DOC_IMAGES_MACRO, &DOC_CODE_BLOCKS_MACRO, &DOC_METADATA_MACRO, &DOC_STATS_MACRO,
-	      &DOC_SECTIONS_ROWS_MACRO, &DOC_SECTIONS_TEXT_MACRO, &DOC_SECTIONS_MACRO}) {
+	      &DOC_LINKS_MACRO, &DOC_IMAGES_MACRO, &DOC_CODE_BLOCKS_MACRO, &DOC_METADATA_MACRO, &DOC_STATS_MACRO}) {
+		auto info = DefaultTableFunctionGenerator::CreateTableMacroInfo(*tm);
+		loader.RegisterFunction(*info);
+	}
+	for (auto *tm : {&DOC_SECTIONS_ROWS_MACRO, &DOC_SECTIONS_TEXT_MACRO, &DOC_SECTIONS_MACRO}) {
 		auto info = DefaultTableFunctionGenerator::CreateTableMacroInfo(*tm);
 		loader.RegisterFunction(*info);
 	}

@@ -54,6 +54,13 @@ NULL where the reader gives no title. `links.text` is the words of the link, inc
 inside bold or italic runs. `code.section` is the full title of the heading above the block, as
 `doc_toc` gives it, also for a heading with inline formatting (it was NULL there before).
 
+`headings.title` and `sections.title` are the full title of the heading too, equal to `doc_toc`'s,
+also for a heading with inline formatting: html gives such a heading no content, and its words sit in
+the rows under it (the title was NULL before). An empty heading has the title `''` (it was NULL).
+`id` is the heading's own id, and the spans stay. The views do not need `duck_block_utils`. For the
+same rows with ids and paths, and with the span of each section, use `doc_sections`
+([doc_namespace.md](doc_namespace.md)): its `end_order` is the `end_order` of the `sections` view.
+
 `metadata` has one row per key. Markdown frontmatter and yaml files now give their top-level
 keys (they gave no rows), and html gives the value of each key (it was NULL). Other formats give
 the same rows as before. A nested yaml key is not split: `author:` with a map under it is one row

@@ -1420,9 +1420,15 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      // The list is expanded ONCE: the one-element list [panduck_source_list(src)] is passed
      // to a lambda as `l`. A glob of 200 files cost 0.13 s more when it was expanded three
      // times. A NULL element is an error, as in read_panduck_doc: list_distinct would drop it.
+     // An explicit `format` is refused for two or more different files: read_panduck_doc ignores it
+     // there and reads each file by its extension, so the rows would change with the list length.
+     // One file (also a path listed twice) keeps it. A NULL format keeps its present error.
      "list_transform([panduck_source_list(src)], lambda l: "
      "  CASE WHEN list_bool_or(list_transform(l, lambda p: p IS NULL)) "
      "       THEN error('panduck: a multi-document source contains a NULL path') "
+     "       WHEN len(list_distinct(l)) > 1 AND format IS NOT NULL AND format <> 'auto' "
+     "       THEN error('panduck: format := ' || panduck_quote(format) || ' cannot be used with several files: each file in a "
+     "many-file call is read by its extension. Make one call per file, or leave format out') "
      "       ELSE 'SELECT * FROM read_panduck_doc(' || "
      "         CASE WHEN len(list_distinct(l)) = 1 "
      "              THEN panduck_quote(list_distinct(l)[1]) "

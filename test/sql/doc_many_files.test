@@ -1,0 +1,229 @@
+# name: test/sql/doc_many_files.test
+# description: doc_toc, doc_section and doc_search_sections over a path, a glob or a list, with filename := true
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. The six newer doc_* macros take a path, a glob or a list and put `filename` first. These
+# three took one document only and said "use read_panduck_doc(src, filename := true)". With
+# `filename := true` they now do the many-file call, and the default call does not change.
+#
+# WHAT IT MUST HOLD.
+#  - filename := false (the default) keeps the columns and the single-document refusal.
+#  - filename := true puts `filename` first, and each file is read and cut on its own: element_order
+#    restarts per file, so one file's section never runs into the next one.
+#  - a path listed twice is read once; rows are sorted by filename, then in today's order.
+# Native formats only (tex), so CI needs duck_block_utils but not markdown or webbed.
+# ---------------------------------------------------------------------------
+
+statement ok
+INSTALL duck_block_utils FROM community;
+
+statement ok
+LOAD duck_block_utils;
+
+# the default call: same columns, and the single-document refusal is kept
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_toc('test/fixtures/sections_cases.tex'));
+----
+level	INTEGER
+title	VARCHAR
+id	VARCHAR
+indent	INTEGER
+element_order	INTEGER
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_toc('test/fixtures/sections_cases.tex', filename := false));
+----
+level	INTEGER
+title	VARCHAR
+id	VARCHAR
+indent	INTEGER
+element_order	INTEGER
+
+statement error
+SELECT * FROM doc_toc(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex']);
+----
+doc_toc takes a single document
+
+statement error
+SELECT * FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'Alpha');
+----
+doc_section takes a single document
+
+statement error
+SELECT * FROM doc_search_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'text');
+----
+doc_search_sections takes a single document
+
+# filename := true: `filename` is the first column, the other columns follow as in the default call
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_toc('test/fixtures/sections_cases.tex', filename := true));
+----
+filename	VARCHAR
+level	INTEGER
+title	VARCHAR
+id	VARCHAR
+indent	INTEGER
+element_order	INTEGER
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_section('test/fixtures/sections_cases.tex', 'Alpha', filename := true));
+----
+filename	VARCHAR
+kind	VARCHAR
+element_type	VARCHAR
+content	VARCHAR
+level	INTEGER
+encoding	VARCHAR
+attributes	MAP(VARCHAR, VARCHAR)
+element_order	INTEGER
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_search_sections('test/fixtures/sections_cases.tex', 'text', filename := true));
+----
+filename	VARCHAR
+kind	VARCHAR
+element_type	VARCHAR
+content	VARCHAR
+level	INTEGER
+encoding	VARCHAR
+attributes	MAP(VARCHAR, VARCHAR)
+element_order	INTEGER
+
+# doc_toc over two files: sorted by filename, then by element_order; ids and orders are per file
+query IIIIII
+SELECT filename, level, title, id, indent, element_order
+FROM doc_toc(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], filename := true);
+----
+test/fixtures/code_section.tex	1	Plain	plain	0	0
+test/fixtures/code_section.tex	2	The bold title	the-bold-title	1	2
+test/fixtures/code_section.tex	3	A link and code here	a-link-and-code-here	2	4
+test/fixtures/sections_cases.tex	1	Alpha	alpha	0	1
+test/fixtures/sections_cases.tex	3	Skipped	skipped	2	3
+test/fixtures/sections_cases.tex	1	Alpha	alpha	0	5
+test/fixtures/sections_cases.tex	1	The bold and link and code	the-bold-and-link-and-code	0	7
+test/fixtures/sections_cases.tex	1	Last	last	0	9
+
+# a glob, and one file: the same rows as the single-document call, with the name added
+query I
+SELECT count(*) FROM (
+  SELECT * EXCLUDE (filename) FROM doc_toc('test/fixtures/sections_cases.tex', filename := true)
+  EXCEPT ALL SELECT * FROM doc_toc('test/fixtures/sections_cases.tex'));
+----
+0
+
+query II
+SELECT filename, count(*) FROM doc_toc('test/fixtures/*_cases.tex', filename := true) GROUP BY filename ORDER BY filename;
+----
+test/fixtures/sections_cases.tex	5
+
+# a path listed twice, and a glob that overlaps a path, are read once
+query I
+SELECT count(*) FROM doc_toc(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex', 'test/fixtures/sections_cases.tex'], filename := true);
+----
+8
+
+# doc_section: the section of each file ends in that file. 'link' is in the last heading of
+# code_section.tex (open ended: it runs to the last block of that file) and in a heading of
+# sections_cases.tex, which sorts after it; the first section must not run into the second file.
+query IIII
+SELECT filename, element_order, element_type, content
+FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'link', match := 'contains', filename := true);
+----
+test/fixtures/code_section.tex	4	heading	A link and code here
+test/fixtures/code_section.tex	5	paragraph	more
+test/fixtures/sections_cases.tex	7	heading	The bold and link and code
+test/fixtures/sections_cases.tex	8	paragraph	Fmt text.
+
+# a file with no matching heading gives no rows, and does not stop the others
+query II
+SELECT filename, count(*) FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'Alpha', filename := true) GROUP BY filename ORDER BY filename;
+----
+test/fixtures/sections_cases.tex	6
+
+# a one-file call with filename := true: the same blocks as the default call
+query I
+SELECT count(*) FROM (
+  SELECT * EXCLUDE (filename) FROM doc_section('test/fixtures/sections_cases.tex', 'Alpha', filename := true)
+  EXCEPT ALL SELECT * FROM doc_section('test/fixtures/sections_cases.tex', 'Alpha'));
+----
+0
+
+# doc_search_sections: one segment per file, found in each file on its own
+query II
+SELECT filename, count(*) FROM doc_search_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'text', filename := true) GROUP BY filename ORDER BY filename;
+----
+test/fixtures/code_section.tex	2
+test/fixtures/sections_cases.tex	9
+
+query I
+SELECT count(*) FROM (
+  SELECT * EXCLUDE (filename) FROM doc_search_sections('test/fixtures/sections_cases.tex', 'text', filename := true)
+  EXCEPT ALL SELECT * FROM doc_search_sections('test/fixtures/sections_cases.tex', 'text'));
+----
+0
+
+# errors: NULL filename, a NULL path in a list, a match that is not one of the modes
+statement error
+SELECT * FROM doc_toc('test/fixtures/sections_cases.tex', filename := NULL);
+----
+cannot use NULL as argument for "filename"
+
+statement error
+SELECT * FROM doc_section('test/fixtures/sections_cases.tex', 'Alpha', filename := NULL);
+----
+cannot use NULL as argument for "filename"
+
+statement error
+SELECT * FROM doc_search_sections('test/fixtures/sections_cases.tex', 'text', filename := NULL);
+----
+cannot use NULL as argument for "filename"
+
+statement error
+SELECT * FROM doc_toc(['test/fixtures/sections_cases.tex', NULL], filename := true);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT * FROM doc_section(['test/fixtures/sections_cases.tex', NULL], 'Alpha', filename := true);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT * FROM doc_search_sections(['test/fixtures/sections_cases.tex', NULL], 'text', filename := true);
+----
+a multi-document source contains a NULL path
+
+statement error
+SELECT * FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'Alpha', match := 'nope', filename := true);
+----
+doc_section match must be exact, contains or glob
+
+statement error
+SELECT * FROM doc_toc('test/fixtures/zzz*.tex', filename := true);
+----
+no files matched
+
+# expand_embedded reaches the generated SQL as a BOOLEAN only. A text that is not one is refused
+# in the cast, and no part of it runs.
+statement error
+SELECT * FROM doc_toc('test/fixtures/sections_cases.tex', expand_embedded := 'true) UNION ALL SELECT 99 --', filename := true);
+----
+Could not convert
+
+statement error
+SELECT * FROM doc_stats('test/fixtures/sections_cases.tex', expand_embedded := 'true) UNION ALL SELECT 99 --');
+----
+Could not convert
+
+statement error
+SELECT * FROM doc_metadata('test/fixtures/sections_cases.tex', expand_embedded := 'true) UNION ALL SELECT 99 --');
+----
+Could not convert
+
+statement error
+SELECT * FROM doc_links('test/fixtures/sections_cases.tex', expand_embedded := 'true) UNION ALL SELECT 99 --');
+----
+Could not convert

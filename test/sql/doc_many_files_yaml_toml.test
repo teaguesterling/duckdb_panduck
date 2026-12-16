@@ -1,0 +1,99 @@
+# name: test/sql/doc_many_files_yaml_toml.test
+# description: yaml and toml files in a many-file call of read_panduck_doc and the doc_* macros; pdf stays refused
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. A many-file call builds one SELECT per file from the reader registry. yaml and toml have
+# no registry function (panduck builds their one block by hand), so the call said "cannot be read
+# in a multi-document call yet". Each file is one block with element_order 0, as in a one-file
+# call, so a list or a glob can hold them. pdf stays refused: `pages` has no rule for many files.
+# Native formats only, no community extension.
+# ---------------------------------------------------------------------------
+
+query II
+SELECT filename, count(*) FROM read_panduck_doc(
+  ['test/fixtures/config.yaml', 'test/fixtures/config.toml', 'test/fixtures/sections_cases.tex'], filename := true)
+GROUP BY filename ORDER BY filename;
+----
+test/fixtures/config.toml	1
+test/fixtures/config.yaml	1
+test/fixtures/sections_cases.tex	10
+
+# the block of each file is the block of the one-file call
+query I
+SELECT count(*) FROM (
+  SELECT * EXCLUDE (filename) FROM read_panduck_doc(['test/fixtures/config.yaml', 'test/fixtures/config.toml'], filename := true)
+  EXCEPT ALL (SELECT * FROM read_panduck_doc('test/fixtures/config.yaml') UNION ALL SELECT * FROM read_panduck_doc('test/fixtures/config.toml')));
+----
+0
+
+query IIIII
+SELECT filename, element_type, level, encoding, element_order
+FROM read_panduck_doc(['test/fixtures/config.yaml', 'test/fixtures/config.toml'], filename := true) ORDER BY filename;
+----
+test/fixtures/config.toml	metadata	1	toml	0
+test/fixtures/config.yaml	metadata	1	yaml	0
+
+# without filename the columns are the seven of the one-file call
+query I
+SELECT count(*) FROM (DESCRIBE SELECT * FROM read_panduck_doc(['test/fixtures/config.yaml', 'test/fixtures/config.toml']));
+----
+7
+
+# a glob that matches yaml and toml
+query II
+SELECT filename, count(*) FROM read_panduck_doc('test/fixtures/config.*', filename := true) GROUP BY filename ORDER BY filename;
+----
+test/fixtures/config.toml	1
+test/fixtures/config.yaml	1
+
+# the doc_* macros that read through the many-file call
+query IIIII
+SELECT filename, block_count, heading_count, link_count, text_word_count
+FROM doc_stats(['test/fixtures/config.yaml', 'test/fixtures/config.toml']) ORDER BY filename;
+----
+test/fixtures/config.toml	1	0	0	0
+test/fixtures/config.yaml	1	0	0	0
+
+query II
+SELECT filename, key FROM doc_metadata(['test/fixtures/config.yaml', 'test/fixtures/config.toml', 'test/fixtures/sections_cases.tex']) ORDER BY filename, key;
+----
+test/fixtures/config.yaml	author
+test/fixtures/config.yaml	draft
+test/fixtures/config.yaml	title
+
+query I
+SELECT count(*) FROM doc_links(['test/fixtures/config.yaml', 'test/fixtures/config.toml']);
+----
+0
+
+# a file listed twice is read once
+query I
+SELECT count(*) FROM read_panduck_doc(['test/fixtures/config.yaml', 'test/fixtures/config.yaml'], filename := true);
+----
+2
+
+# pdf stays refused, by name, also next to a yaml file
+statement error
+SELECT count(*) FROM read_panduck_doc(['test/fixtures/config.yaml', 'test/fixtures/two_pages.pdf']);
+----
+cannot be read in a multi-document call yet
+
+statement error
+SELECT * FROM doc_stats(['test/fixtures/config.yaml', 'test/fixtures/two_pages.pdf']);
+----
+cannot be read in a multi-document call yet
+
+# a reader that is switched off is still refused for yaml and toml
+statement ok
+SET panduck_disabled_readers = 'toml';
+
+statement error
+SELECT count(*) FROM read_panduck_doc(['test/fixtures/config.yaml', 'test/fixtures/config.toml']);
+----
+is disabled
+
+statement ok
+RESET panduck_disabled_readers;

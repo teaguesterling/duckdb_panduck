@@ -10,6 +10,8 @@ require panduck
 # read c.md as markdown, and with one file it read it as html: the result changed with the list
 # length. The call now fails by name. One file (a path, a one-element list, a path listed twice)
 # keeps honouring format; 'auto' is the default and is accepted. read_panduck_doc is not changed.
+# The refusals that need no community extension are in doc_many_files_format_refusals.test, which
+# runs without a network; the two here (doc_toc, doc_sections) ask for duck_block_utils first.
 # ---------------------------------------------------------------------------
 
 statement ok
@@ -25,76 +27,6 @@ each file in a many-file call is read by its extension
 
 statement error
 SELECT * FROM doc_toc('test/fixtures/*section*.tex', format := 'latex', filename := true);
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'Alpha', format := 'latex', filename := true);
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_section('test/fixtures/*section*.tex', 'Alpha', format := 'latex', filename := true);
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_search_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'text', format := 'latex', filename := true);
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_search_sections('test/fixtures/*section*.tex', 'text', format := 'latex', filename := true);
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_links(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_links('test/fixtures/*section*.tex', format := 'latex');
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_images(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_images('test/fixtures/*section*.tex', format := 'latex');
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_code_blocks(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_code_blocks('test/fixtures/*section*.tex', format := 'latex');
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_metadata(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_metadata('test/fixtures/*section*.tex', format := 'latex');
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_stats(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
-----
-each file in a many-file call is read by its extension
-
-statement error
-SELECT * FROM doc_stats('test/fixtures/*section*.tex', format := 'latex');
 ----
 each file in a many-file call is read by its extension
 

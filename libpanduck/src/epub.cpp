@@ -451,7 +451,8 @@ void CollectRuns(const pugi::xml_node &node, const RunFormat &inherited, const s
 		if (tag == "a" && child.attribute("href")) {
 			child_href = child.attribute("href").value();
 		}
-		CollectRuns(child, FormatFor(child, tag, inherited, rules), child_href, rules, base_dir, runs, nest + 1, too_deep);
+		CollectRuns(child, FormatFor(child, tag, inherited, rules), child_href, rules, base_dir, runs, nest + 1,
+		            too_deep);
 	}
 }
 

@@ -76,8 +76,12 @@ def shapes(n):
         "div": nest("<div>", "</div>", n, "<p>deep text</p>"),
         "list": nest("<ul><li>", "</li></ul>", n, "deep item"),
         "blockquote": nest("<blockquote>", "</blockquote>", n, "<p>deep text</p>"),
-        "table": "<table><tr><td>" + nest("<table><tr><td>", "</td></tr></table>", n, "deep cell") + "</td></tr></table>",
-        "nav": '<nav epub:type="toc"><ol>' + nest("<li><a href=\"a.xhtml\">t</a><ol>", "</ol></li>", n, "") + "</ol></nav>",
+        "table": "<table><tr><td>"
+        + nest("<table><tr><td>", "</td></tr></table>", n, "deep cell")
+        + "</td></tr></table>",
+        "nav": '<nav epub:type="toc"><ol>'
+        + nest("<li><a href=\"a.xhtml\">t</a><ol>", "</ol></li>", n, "")
+        + "</ol></nav>",
     }
 
 
@@ -96,7 +100,9 @@ def main():
     for name, body in shapes(DEEP).items():
         write(out / f"epub_deep_{name}.epub", name, body)
         print(f"wrote epub_deep_{name}.epub")
-    ncx = nest('<navPoint id="n"><navLabel><text>t</text></navLabel><content src="deep.xhtml"/>', "</navPoint>", DEEP, "")
+    ncx = nest(
+        '<navPoint id="n"><navLabel><text>t</text></navLabel><content src="deep.xhtml"/>', "</navPoint>", DEEP, ""
+    )
     write(out / "epub_deep_ncx.epub", "ncx", "<p>Plain chapter.</p>", ncx)
     print("wrote epub_deep_ncx.epub")
     # every shape at a depth a real book can reach, in one chapter: must read in full

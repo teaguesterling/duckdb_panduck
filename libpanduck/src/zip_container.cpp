@@ -3,10 +3,12 @@
 // WHAT IS ACTUALLY USED, named here rather than arriving transitively: int32_t and
 // int64_t from <cstdint>, std::unique_ptr from <memory> (also reached through the
 // header, repeated because this file calls reset()), memcpy from <cstring>,
-// std::vector from <vector>.
+// std::vector from <vector>, std::unordered_map from <unordered_map>, tolower from <cctype>.
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 // minizip-ng, the zip library duckdb-excel uses. panduck used miniz until 2026-11-12;
@@ -184,6 +186,13 @@ struct ZipContainer::Impl {
 	// the header says so where a caller will read it.
 	std::unique_ptr<FileSource> owned_source;
 
+	// MEMBER NAME -> POSITION OF ITS CENTRAL-DIRECTORY ENTRY, built once, on the first
+	// Read. minizip-ng finds a member by walking the directory from the first entry
+	// (mz_zip_locate_entry), so a read costs the member's position, and an EPUB that
+	// reads one member per chapter costs chapters x members. See Read().
+	std::unordered_map<std::string, int64_t> index;
+	bool indexed = false;
+
 	~Impl() {
 		// ORDER MATTERS. Closing and deleting the reader stops any further call
 		// into the stream; only then may the source it points at go away.
@@ -252,16 +261,66 @@ const std::string &ZipContainer::Path() const {
 	return path;
 }
 
+namespace {
+
+// THE KEY IS minizip-ng's MATCH RULE, written as a string. mz_zip_path_compare(a, b, 1)
+// is 0 when the names are equal after tolower() on each byte, with '\\' and '/' counted
+// as the same separator. Keeping that rule exactly is what keeps every reader's rows.
+std::string IndexKey(const char *name) {
+	std::string key(name);
+	for (size_t i = 0; i < key.size(); i++) {
+		key[i] = key[i] == '\\' ? '/' : static_cast<char>(tolower(static_cast<unsigned char>(key[i])));
+	}
+	return key;
+}
+
+// Fills `index` from one walk of the directory. The first entry of a name wins, as it
+// does in minizip-ng's walk. A damaged entry ends the walk, as it ends the walk there:
+// names before it are found, names after it are absent.
+void BuildIndex(void *reader, std::unordered_map<std::string, int64_t> &index) {
+	void *zip = nullptr;
+	if (mz_zip_reader_get_zip_handle(reader, &zip) != MZ_OK) {
+		return;
+	}
+	for (int32_t err = mz_zip_reader_goto_first_entry(reader); err == MZ_OK;
+	     err = mz_zip_reader_goto_next_entry(reader)) {
+		mz_zip_file *info = nullptr;
+		if (mz_zip_reader_entry_get_info(reader, &info) != MZ_OK || !info || !info->filename) {
+			break;
+		}
+		index.emplace(IndexKey(info->filename), mz_zip_get_entry(zip));
+	}
+}
+
+} // namespace
+
 bool ZipContainer::Read(const char *member, std::string &out) {
 	// GUARD ON `open`: the constructor returns rather than throws, and a caller may
 	// not have checked IsOpen().
 	if (!impl->open) {
 		return false;
 	}
+	if (!impl->indexed) {
+		impl->indexed = true;
+		BuildIndex(impl->reader, impl->index);
+	}
 	// CASE-INSENSITIVE, as miniz's mz_zip_reader_locate_file was with flags 0
 	// (MZ_ZIP_FLAG_CASE_SENSITIVE unset). Keeping it means a member spelled
 	// `Word/document.xml` by an odd writer still reads, exactly as before.
-	if (mz_zip_reader_locate_entry(impl->reader, member, 1) != MZ_OK) {
+	std::unordered_map<std::string, int64_t>::const_iterator found = impl->index.find(IndexKey(member));
+	if (found == impl->index.end()) {
+		return false;
+	}
+	// GO TO THE ENTRY BY POSITION, which is what mz_zip_reader_locate_entry ends with
+	// after its walk. The reader keeps a pointer to the zip's one file_info record, and
+	// the zip refills that record in place when it moves. goto_first_entry makes the
+	// reader hold the pointer (BuildIndex leaves it null after its last step); the zip
+	// then moves to the member. This leans on minizip-ng 4.0.7 internals (the pinned
+	// version, vcpkg_ports/minizip-ng); test/sql/zip_*.test and the fixtures of every zip
+	// format would show a different pointer behaviour as changed rows or errors.
+	void *zip = nullptr;
+	if (mz_zip_reader_get_zip_handle(impl->reader, &zip) != MZ_OK ||
+	    mz_zip_reader_goto_first_entry(impl->reader) != MZ_OK || mz_zip_goto_entry(zip, found->second) != MZ_OK) {
 		return false;
 	}
 	int32_t length = mz_zip_reader_entry_save_buffer_length(impl->reader);

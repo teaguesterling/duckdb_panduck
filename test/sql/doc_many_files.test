@@ -227,3 +227,111 @@ statement error
 SELECT * FROM doc_links('test/fixtures/sections_cases.tex', expand_embedded := 'true) UNION ALL SELECT 99 --');
 ----
 Could not convert
+
+# ---------------------------------------------------------------------------
+# ONE READ FOR ALL FILES. The many-file call cuts every file in one pass, so each rule must hold per
+# file: a section ends at the last row of its own file, `match := 'exact'` takes the first match of each
+# file, a document's metadata rows are cut away per file, and the text before the first heading belongs
+# to its own file. The check: the rows of each file in one many-file call equal the rows of the call on
+# that file alone. handwritten.tex and metadata_stats.tex have metadata and headings, config.yaml has one
+# metadata row and no heading, edge_cases.tex has a preamble and no heading.
+# ---------------------------------------------------------------------------
+
+query II
+WITH many AS (SELECT * FROM doc_toc(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex', 'test/fixtures/handwritten.tex', 'test/fixtures/metadata_stats.tex', 'test/fixtures/links_nested.tex', 'test/fixtures/edge_cases.tex', 'test/fixtures/config.yaml'], filename := true)),
+     one AS (SELECT 'test/fixtures/sections_cases.tex' AS filename, * FROM doc_toc('test/fixtures/sections_cases.tex') UNION ALL SELECT 'test/fixtures/code_section.tex' AS filename, * FROM doc_toc('test/fixtures/code_section.tex') UNION ALL SELECT 'test/fixtures/handwritten.tex' AS filename, * FROM doc_toc('test/fixtures/handwritten.tex') UNION ALL SELECT 'test/fixtures/metadata_stats.tex' AS filename, * FROM doc_toc('test/fixtures/metadata_stats.tex') UNION ALL SELECT 'test/fixtures/links_nested.tex' AS filename, * FROM doc_toc('test/fixtures/links_nested.tex') UNION ALL SELECT 'test/fixtures/edge_cases.tex' AS filename, * FROM doc_toc('test/fixtures/edge_cases.tex') UNION ALL SELECT 'test/fixtures/config.yaml' AS filename, * FROM doc_toc('test/fixtures/config.yaml'))
+SELECT (SELECT count(*) FROM (SELECT * FROM many EXCEPT ALL SELECT * FROM one)) +
+       (SELECT count(*) FROM (SELECT * FROM one EXCEPT ALL SELECT * FROM many)),
+       (SELECT count(*) > 0 FROM many);
+----
+0	true
+
+query II
+WITH many AS (SELECT * FROM doc_toc(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex', 'test/fixtures/handwritten.tex', 'test/fixtures/metadata_stats.tex', 'test/fixtures/links_nested.tex', 'test/fixtures/edge_cases.tex', 'test/fixtures/config.yaml'], expand_embedded := true, filename := true)),
+     one AS (SELECT 'test/fixtures/sections_cases.tex' AS filename, * FROM doc_toc('test/fixtures/sections_cases.tex', expand_embedded := true) UNION ALL SELECT 'test/fixtures/code_section.tex' AS filename, * FROM doc_toc('test/fixtures/code_section.tex', expand_embedded := true) UNION ALL SELECT 'test/fixtures/handwritten.tex' AS filename, * FROM doc_toc('test/fixtures/handwritten.tex', expand_embedded := true) UNION ALL SELECT 'test/fixtures/metadata_stats.tex' AS filename, * FROM doc_toc('test/fixtures/metadata_stats.tex', expand_embedded := true) UNION ALL SELECT 'test/fixtures/links_nested.tex' AS filename, * FROM doc_toc('test/fixtures/links_nested.tex', expand_embedded := true) UNION ALL SELECT 'test/fixtures/edge_cases.tex' AS filename, * FROM doc_toc('test/fixtures/edge_cases.tex', expand_embedded := true) UNION ALL SELECT 'test/fixtures/config.yaml' AS filename, * FROM doc_toc('test/fixtures/config.yaml', expand_embedded := true))
+SELECT (SELECT count(*) FROM (SELECT * FROM many EXCEPT ALL SELECT * FROM one)) +
+       (SELECT count(*) FROM (SELECT * FROM one EXCEPT ALL SELECT * FROM many)),
+       (SELECT count(*) > 0 FROM many);
+----
+0	true
+
+query II
+WITH many AS (SELECT * FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex', 'test/fixtures/handwritten.tex', 'test/fixtures/metadata_stats.tex', 'test/fixtures/links_nested.tex', 'test/fixtures/edge_cases.tex', 'test/fixtures/config.yaml'], 'Alpha', match := 'exact', filename := true)),
+     one AS (SELECT 'test/fixtures/sections_cases.tex' AS filename, * FROM doc_section('test/fixtures/sections_cases.tex', 'Alpha', match := 'exact') UNION ALL SELECT 'test/fixtures/code_section.tex' AS filename, * FROM doc_section('test/fixtures/code_section.tex', 'Alpha', match := 'exact') UNION ALL SELECT 'test/fixtures/handwritten.tex' AS filename, * FROM doc_section('test/fixtures/handwritten.tex', 'Alpha', match := 'exact') UNION ALL SELECT 'test/fixtures/metadata_stats.tex' AS filename, * FROM doc_section('test/fixtures/metadata_stats.tex', 'Alpha', match := 'exact') UNION ALL SELECT 'test/fixtures/links_nested.tex' AS filename, * FROM doc_section('test/fixtures/links_nested.tex', 'Alpha', match := 'exact') UNION ALL SELECT 'test/fixtures/edge_cases.tex' AS filename, * FROM doc_section('test/fixtures/edge_cases.tex', 'Alpha', match := 'exact') UNION ALL SELECT 'test/fixtures/config.yaml' AS filename, * FROM doc_section('test/fixtures/config.yaml', 'Alpha', match := 'exact'))
+SELECT (SELECT count(*) FROM (SELECT * FROM many EXCEPT ALL SELECT * FROM one)) +
+       (SELECT count(*) FROM (SELECT * FROM one EXCEPT ALL SELECT * FROM many)),
+       (SELECT count(*) > 0 FROM many);
+----
+0	true
+
+query II
+WITH many AS (SELECT * FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex', 'test/fixtures/handwritten.tex', 'test/fixtures/metadata_stats.tex', 'test/fixtures/links_nested.tex', 'test/fixtures/edge_cases.tex', 'test/fixtures/config.yaml'], 'a', match := 'contains', filename := true)),
+     one AS (SELECT 'test/fixtures/sections_cases.tex' AS filename, * FROM doc_section('test/fixtures/sections_cases.tex', 'a', match := 'contains') UNION ALL SELECT 'test/fixtures/code_section.tex' AS filename, * FROM doc_section('test/fixtures/code_section.tex', 'a', match := 'contains') UNION ALL SELECT 'test/fixtures/handwritten.tex' AS filename, * FROM doc_section('test/fixtures/handwritten.tex', 'a', match := 'contains') UNION ALL SELECT 'test/fixtures/metadata_stats.tex' AS filename, * FROM doc_section('test/fixtures/metadata_stats.tex', 'a', match := 'contains') UNION ALL SELECT 'test/fixtures/links_nested.tex' AS filename, * FROM doc_section('test/fixtures/links_nested.tex', 'a', match := 'contains') UNION ALL SELECT 'test/fixtures/edge_cases.tex' AS filename, * FROM doc_section('test/fixtures/edge_cases.tex', 'a', match := 'contains') UNION ALL SELECT 'test/fixtures/config.yaml' AS filename, * FROM doc_section('test/fixtures/config.yaml', 'a', match := 'contains'))
+SELECT (SELECT count(*) FROM (SELECT * FROM many EXCEPT ALL SELECT * FROM one)) +
+       (SELECT count(*) FROM (SELECT * FROM one EXCEPT ALL SELECT * FROM many)),
+       (SELECT count(*) > 0 FROM many);
+----
+0	true
+
+query II
+WITH many AS (SELECT * FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex', 'test/fixtures/handwritten.tex', 'test/fixtures/metadata_stats.tex', 'test/fixtures/links_nested.tex', 'test/fixtures/edge_cases.tex', 'test/fixtures/config.yaml'], '*a*', match := 'glob', filename := true)),
+     one AS (SELECT 'test/fixtures/sections_cases.tex' AS filename, * FROM doc_section('test/fixtures/sections_cases.tex', '*a*', match := 'glob') UNION ALL SELECT 'test/fixtures/code_section.tex' AS filename, * FROM doc_section('test/fixtures/code_section.tex', '*a*', match := 'glob') UNION ALL SELECT 'test/fixtures/handwritten.tex' AS filename, * FROM doc_section('test/fixtures/handwritten.tex', '*a*', match := 'glob') UNION ALL SELECT 'test/fixtures/metadata_stats.tex' AS filename, * FROM doc_section('test/fixtures/metadata_stats.tex', '*a*', match := 'glob') UNION ALL SELECT 'test/fixtures/links_nested.tex' AS filename, * FROM doc_section('test/fixtures/links_nested.tex', '*a*', match := 'glob') UNION ALL SELECT 'test/fixtures/edge_cases.tex' AS filename, * FROM doc_section('test/fixtures/edge_cases.tex', '*a*', match := 'glob') UNION ALL SELECT 'test/fixtures/config.yaml' AS filename, * FROM doc_section('test/fixtures/config.yaml', '*a*', match := 'glob'))
+SELECT (SELECT count(*) FROM (SELECT * FROM many EXCEPT ALL SELECT * FROM one)) +
+       (SELECT count(*) FROM (SELECT * FROM one EXCEPT ALL SELECT * FROM many)),
+       (SELECT count(*) > 0 FROM many);
+----
+0	true
+
+query II
+WITH many AS (SELECT * FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex', 'test/fixtures/handwritten.tex', 'test/fixtures/metadata_stats.tex', 'test/fixtures/links_nested.tex', 'test/fixtures/edge_cases.tex', 'test/fixtures/config.yaml'], 'Last', match := 'exact', filename := true)),
+     one AS (SELECT 'test/fixtures/sections_cases.tex' AS filename, * FROM doc_section('test/fixtures/sections_cases.tex', 'Last', match := 'exact') UNION ALL SELECT 'test/fixtures/code_section.tex' AS filename, * FROM doc_section('test/fixtures/code_section.tex', 'Last', match := 'exact') UNION ALL SELECT 'test/fixtures/handwritten.tex' AS filename, * FROM doc_section('test/fixtures/handwritten.tex', 'Last', match := 'exact') UNION ALL SELECT 'test/fixtures/metadata_stats.tex' AS filename, * FROM doc_section('test/fixtures/metadata_stats.tex', 'Last', match := 'exact') UNION ALL SELECT 'test/fixtures/links_nested.tex' AS filename, * FROM doc_section('test/fixtures/links_nested.tex', 'Last', match := 'exact') UNION ALL SELECT 'test/fixtures/edge_cases.tex' AS filename, * FROM doc_section('test/fixtures/edge_cases.tex', 'Last', match := 'exact') UNION ALL SELECT 'test/fixtures/config.yaml' AS filename, * FROM doc_section('test/fixtures/config.yaml', 'Last', match := 'exact'))
+SELECT (SELECT count(*) FROM (SELECT * FROM many EXCEPT ALL SELECT * FROM one)) +
+       (SELECT count(*) FROM (SELECT * FROM one EXCEPT ALL SELECT * FROM many)),
+       (SELECT count(*) > 0 FROM many);
+----
+0	true
+
+query II
+WITH many AS (SELECT * FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex', 'test/fixtures/handwritten.tex', 'test/fixtures/metadata_stats.tex', 'test/fixtures/links_nested.tex', 'test/fixtures/edge_cases.tex', 'test/fixtures/config.yaml'], '', match := 'contains', filename := true)),
+     one AS (SELECT 'test/fixtures/sections_cases.tex' AS filename, * FROM doc_section('test/fixtures/sections_cases.tex', '', match := 'contains') UNION ALL SELECT 'test/fixtures/code_section.tex' AS filename, * FROM doc_section('test/fixtures/code_section.tex', '', match := 'contains') UNION ALL SELECT 'test/fixtures/handwritten.tex' AS filename, * FROM doc_section('test/fixtures/handwritten.tex', '', match := 'contains') UNION ALL SELECT 'test/fixtures/metadata_stats.tex' AS filename, * FROM doc_section('test/fixtures/metadata_stats.tex', '', match := 'contains') UNION ALL SELECT 'test/fixtures/links_nested.tex' AS filename, * FROM doc_section('test/fixtures/links_nested.tex', '', match := 'contains') UNION ALL SELECT 'test/fixtures/edge_cases.tex' AS filename, * FROM doc_section('test/fixtures/edge_cases.tex', '', match := 'contains') UNION ALL SELECT 'test/fixtures/config.yaml' AS filename, * FROM doc_section('test/fixtures/config.yaml', '', match := 'contains'))
+SELECT (SELECT count(*) FROM (SELECT * FROM many EXCEPT ALL SELECT * FROM one)) +
+       (SELECT count(*) FROM (SELECT * FROM one EXCEPT ALL SELECT * FROM many)),
+       (SELECT count(*) > 0 FROM many);
+----
+0	true
+
+query II
+WITH many AS (SELECT * FROM doc_search_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex', 'test/fixtures/handwritten.tex', 'test/fixtures/metadata_stats.tex', 'test/fixtures/links_nested.tex', 'test/fixtures/edge_cases.tex', 'test/fixtures/config.yaml'], 'text', match := 'contains', filename := true)),
+     one AS (SELECT 'test/fixtures/sections_cases.tex' AS filename, * FROM doc_search_sections('test/fixtures/sections_cases.tex', 'text', match := 'contains') UNION ALL SELECT 'test/fixtures/code_section.tex' AS filename, * FROM doc_search_sections('test/fixtures/code_section.tex', 'text', match := 'contains') UNION ALL SELECT 'test/fixtures/handwritten.tex' AS filename, * FROM doc_search_sections('test/fixtures/handwritten.tex', 'text', match := 'contains') UNION ALL SELECT 'test/fixtures/metadata_stats.tex' AS filename, * FROM doc_search_sections('test/fixtures/metadata_stats.tex', 'text', match := 'contains') UNION ALL SELECT 'test/fixtures/links_nested.tex' AS filename, * FROM doc_search_sections('test/fixtures/links_nested.tex', 'text', match := 'contains') UNION ALL SELECT 'test/fixtures/edge_cases.tex' AS filename, * FROM doc_search_sections('test/fixtures/edge_cases.tex', 'text', match := 'contains') UNION ALL SELECT 'test/fixtures/config.yaml' AS filename, * FROM doc_search_sections('test/fixtures/config.yaml', 'text', match := 'contains'))
+SELECT (SELECT count(*) FROM (SELECT * FROM many EXCEPT ALL SELECT * FROM one)) +
+       (SELECT count(*) FROM (SELECT * FROM one EXCEPT ALL SELECT * FROM many)),
+       (SELECT count(*) > 0 FROM many);
+----
+0	true
+
+query II
+WITH many AS (SELECT * FROM doc_search_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex', 'test/fixtures/handwritten.tex', 'test/fixtures/metadata_stats.tex', 'test/fixtures/links_nested.tex', 'test/fixtures/edge_cases.tex', 'test/fixtures/config.yaml'], 't*t', match := 'glob', filename := true)),
+     one AS (SELECT 'test/fixtures/sections_cases.tex' AS filename, * FROM doc_search_sections('test/fixtures/sections_cases.tex', 't*t', match := 'glob') UNION ALL SELECT 'test/fixtures/code_section.tex' AS filename, * FROM doc_search_sections('test/fixtures/code_section.tex', 't*t', match := 'glob') UNION ALL SELECT 'test/fixtures/handwritten.tex' AS filename, * FROM doc_search_sections('test/fixtures/handwritten.tex', 't*t', match := 'glob') UNION ALL SELECT 'test/fixtures/metadata_stats.tex' AS filename, * FROM doc_search_sections('test/fixtures/metadata_stats.tex', 't*t', match := 'glob') UNION ALL SELECT 'test/fixtures/links_nested.tex' AS filename, * FROM doc_search_sections('test/fixtures/links_nested.tex', 't*t', match := 'glob') UNION ALL SELECT 'test/fixtures/edge_cases.tex' AS filename, * FROM doc_search_sections('test/fixtures/edge_cases.tex', 't*t', match := 'glob') UNION ALL SELECT 'test/fixtures/config.yaml' AS filename, * FROM doc_search_sections('test/fixtures/config.yaml', 't*t', match := 'glob'))
+SELECT (SELECT count(*) FROM (SELECT * FROM many EXCEPT ALL SELECT * FROM one)) +
+       (SELECT count(*) FROM (SELECT * FROM one EXCEPT ALL SELECT * FROM many)),
+       (SELECT count(*) > 0 FROM many);
+----
+0	true
+
+query II
+WITH many AS (SELECT * FROM doc_search_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex', 'test/fixtures/handwritten.tex', 'test/fixtures/metadata_stats.tex', 'test/fixtures/links_nested.tex', 'test/fixtures/edge_cases.tex', 'test/fixtures/config.yaml'], '', match := 'contains', filename := true)),
+     one AS (SELECT 'test/fixtures/sections_cases.tex' AS filename, * FROM doc_search_sections('test/fixtures/sections_cases.tex', '', match := 'contains') UNION ALL SELECT 'test/fixtures/code_section.tex' AS filename, * FROM doc_search_sections('test/fixtures/code_section.tex', '', match := 'contains') UNION ALL SELECT 'test/fixtures/handwritten.tex' AS filename, * FROM doc_search_sections('test/fixtures/handwritten.tex', '', match := 'contains') UNION ALL SELECT 'test/fixtures/metadata_stats.tex' AS filename, * FROM doc_search_sections('test/fixtures/metadata_stats.tex', '', match := 'contains') UNION ALL SELECT 'test/fixtures/links_nested.tex' AS filename, * FROM doc_search_sections('test/fixtures/links_nested.tex', '', match := 'contains') UNION ALL SELECT 'test/fixtures/edge_cases.tex' AS filename, * FROM doc_search_sections('test/fixtures/edge_cases.tex', '', match := 'contains') UNION ALL SELECT 'test/fixtures/config.yaml' AS filename, * FROM doc_search_sections('test/fixtures/config.yaml', '', match := 'contains'))
+SELECT (SELECT count(*) FROM (SELECT * FROM many EXCEPT ALL SELECT * FROM one)) +
+       (SELECT count(*) FROM (SELECT * FROM one EXCEPT ALL SELECT * FROM many)),
+       (SELECT count(*) > 0 FROM many);
+----
+0	true
+
+query II
+WITH many AS (SELECT * FROM doc_search_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex', 'test/fixtures/handwritten.tex', 'test/fixtures/metadata_stats.tex', 'test/fixtures/links_nested.tex', 'test/fixtures/edge_cases.tex', 'test/fixtures/config.yaml'], 'Alpha', match := 'contains', filename := true)),
+     one AS (SELECT 'test/fixtures/sections_cases.tex' AS filename, * FROM doc_search_sections('test/fixtures/sections_cases.tex', 'Alpha', match := 'contains') UNION ALL SELECT 'test/fixtures/code_section.tex' AS filename, * FROM doc_search_sections('test/fixtures/code_section.tex', 'Alpha', match := 'contains') UNION ALL SELECT 'test/fixtures/handwritten.tex' AS filename, * FROM doc_search_sections('test/fixtures/handwritten.tex', 'Alpha', match := 'contains') UNION ALL SELECT 'test/fixtures/metadata_stats.tex' AS filename, * FROM doc_search_sections('test/fixtures/metadata_stats.tex', 'Alpha', match := 'contains') UNION ALL SELECT 'test/fixtures/links_nested.tex' AS filename, * FROM doc_search_sections('test/fixtures/links_nested.tex', 'Alpha', match := 'contains') UNION ALL SELECT 'test/fixtures/edge_cases.tex' AS filename, * FROM doc_search_sections('test/fixtures/edge_cases.tex', 'Alpha', match := 'contains') UNION ALL SELECT 'test/fixtures/config.yaml' AS filename, * FROM doc_search_sections('test/fixtures/config.yaml', 'Alpha', match := 'contains'))
+SELECT (SELECT count(*) FROM (SELECT * FROM many EXCEPT ALL SELECT * FROM one)) +
+       (SELECT count(*) FROM (SELECT * FROM one EXCEPT ALL SELECT * FROM many)),
+       (SELECT count(*) > 0 FROM many);
+----
+0	true

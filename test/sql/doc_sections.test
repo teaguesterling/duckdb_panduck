@@ -1,0 +1,160 @@
+# name: test/sql/doc_sections.test
+# description: doc_sections over a path, a glob or a list: one row per heading, ids and spans, content on request
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY A FILE OF ITS OWN. doc_sections needs duck_block_utils (a community extension) for the
+# section ids and paths, but not markdown or webbed: these cases read tex and rst, which
+# panduck reads itself. Markdown and html are in doc_sections_md_html.test. A local build
+# with no community builds skips this file when the INSTALL fails.
+#
+# WHAT IT MUST HOLD.
+#  - end_order is the end of the section WITH its subsections: the row before the next heading
+#    of the same or a higher level, else the last row of the file. The ATTACH `sections` view
+#    and doc_section use the same rule, so a reader can join them.
+#  - content is the section's OWN text, up to the next heading of any level, without the
+#    heading. A parent section does not repeat the text of its children.
+#  - the default call does not read or build `content`: the column is not there.
+# ---------------------------------------------------------------------------
+
+statement ok
+INSTALL duck_block_utils FROM community;
+
+statement ok
+LOAD duck_block_utils;
+
+# columns and types, in order
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_sections('test/fixtures/sections_cases.tex'));
+----
+filename	VARCHAR
+section_id	VARCHAR
+section_path	VARCHAR
+parent_id	VARCHAR
+level	INTEGER
+title	VARCHAR
+start_order	INTEGER
+end_order	INTEGER
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM doc_sections('test/fixtures/sections_cases.tex', content := true)) WHERE column_name = 'content';
+----
+content	VARCHAR
+
+# A skipped level (h1, then h3), text before the first heading, two headings with one title
+# (the ids stay apart), and a heading as the last row. The h3 sits inside the first h1, so
+# the first h1 ends where the second h1 starts, minus one.
+query IIIIIII
+SELECT section_id, section_path, parent_id, level, title, start_order, end_order
+FROM doc_sections('test/fixtures/sections_cases.tex');
+----
+alpha	alpha	NULL	1	Alpha	1	4
+skipped	alpha/skipped	alpha	3	Skipped	3	4
+alpha-1	alpha-1	NULL	1	Alpha	5	6
+the-bold-and-link-and-code	the-bold-and-link-and-code	NULL	1	The bold and link and code	7	8
+last	last	NULL	1	Last	9	9
+
+# content := true adds a column and changes no row
+query I
+SELECT count(*) FROM (
+    SELECT * FROM doc_sections('test/fixtures/sections_cases.tex')
+    EXCEPT
+    SELECT * EXCLUDE (content) FROM doc_sections('test/fixtures/sections_cases.tex', content := true));
+----
+0
+
+query I
+SELECT count(*) FROM doc_sections('test/fixtures/sections_cases.tex', content := true);
+----
+5
+
+# content is the section's own text: the parent does not repeat its child, the heading is not in it,
+# and a section with no text gives '' and not NULL
+query IT
+SELECT start_order, content FROM doc_sections('test/fixtures/sections_cases.tex', content := true) ORDER BY start_order;
+----
+1	Alpha text.
+3	Skipped text.
+5	Dup text.
+7	Fmt text.
+9	(empty)
+
+# a document with no heading has no rows, also when it has other blocks
+query I
+SELECT count(*) FROM doc_sections('test/fixtures/sections_none.tex');
+----
+0
+
+# a file listed twice is read once
+query I
+SELECT count(*) FROM doc_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/sections_cases.tex']);
+----
+5
+
+# two files in one call: each keeps its own ids and its own spans, and the rows are sorted by file
+query ITIII
+SELECT row_number() OVER (), filename, start_order, end_order, level
+FROM doc_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/attach_sections.rst', 'test/fixtures/sections_none.tex']);
+----
+1	test/fixtures/attach_sections.rst	0	4	1
+2	test/fixtures/attach_sections.rst	2	4	2
+3	test/fixtures/attach_sections.rst	5	7	1
+4	test/fixtures/sections_cases.tex	1	4	1
+5	test/fixtures/sections_cases.tex	3	4	3
+6	test/fixtures/sections_cases.tex	5	6	1
+7	test/fixtures/sections_cases.tex	7	8	1
+8	test/fixtures/sections_cases.tex	9	9	1
+
+# a glob gives the same rows as the list of its files
+query I
+SELECT count(*) FROM (
+    SELECT * FROM doc_sections('test/fixtures/sections_*.tex')
+    EXCEPT
+    SELECT * FROM doc_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/sections_none.tex']));
+----
+0
+
+# WHY: ids, path, parent, level and title are duck_block_utils' own: they equal duck_blocks_sections on the same file
+query I
+WITH r AS (SELECT list(b ORDER BY element_order) AS bl FROM read_panduck_doc('test/fixtures/sections_cases.tex') b),
+     o AS (SELECT section_id, section_path, parent_id, level, title, start_order FROM r, duck_blocks_sections(r.bl)),
+     d AS (SELECT section_id, section_path, parent_id, level, title, start_order FROM doc_sections('test/fixtures/sections_cases.tex'))
+SELECT count(*) FROM (SELECT * FROM o EXCEPT SELECT * FROM d) UNION ALL SELECT count(*) FROM (SELECT * FROM d EXCEPT SELECT * FROM o);
+----
+0
+0
+
+# WHY: content equals duck_blocks_sections' content, the one text rule
+query I
+WITH r AS (SELECT list(b ORDER BY element_order) AS bl FROM read_panduck_doc('test/fixtures/sections_cases.tex') b),
+     o AS (SELECT start_order, coalesce(content, '') AS content FROM r, duck_blocks_sections(r.bl)),
+     d AS (SELECT start_order, content FROM doc_sections('test/fixtures/sections_cases.tex', content := true))
+SELECT count(*) FROM (SELECT * FROM o EXCEPT SELECT * FROM d) UNION ALL SELECT count(*) FROM (SELECT * FROM d EXCEPT SELECT * FROM o);
+----
+0
+0
+
+# WHY: the span equals the ATTACH `sections` view, so a reader can join the two
+statement ok
+ATTACH 'test/fixtures/sections_cases.tex' AS sc (TYPE panduck);
+
+query I
+SELECT count(*) FROM (
+    SELECT level, title, start_order, end_order FROM doc_sections('test/fixtures/sections_cases.tex')
+    EXCEPT
+    SELECT level, title, start_order, end_order FROM sc.sections);
+----
+0
+
+# a NULL option is refused by name
+statement error
+SELECT * FROM doc_sections('test/fixtures/sections_cases.tex', format := NULL);
+----
+cannot use NULL as argument for "format"
+
+statement error
+SELECT * FROM doc_sections('test/fixtures/sections_cases.tex', content := NULL);
+----
+cannot use NULL as argument for "content"

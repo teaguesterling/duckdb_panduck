@@ -1,0 +1,149 @@
+# name: test/sql/doc_sections_md_html.test
+# description: doc_sections on markdown and html, and the full heading title in the ATTACH headings and sections views
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY A FILE OF ITS OWN. Markdown reads through duckdb_markdown and html through duckdb_webbed,
+# and doc_sections needs duck_block_utils: all three are community extensions (see
+# doc_md_html_links_images_code.test). The tex and rst cases are in doc_sections.test and
+# attach_sections_title.test and always run.
+#
+# WHY THE TITLE. In html a heading with inline formatting has NULL content, and its words sit
+# in the inline rows under it. The ATTACH `headings` and `sections` views gave a NULL title
+# for it. doc_toc gives the full title for the same heading, and a reader who joins the two
+# needs them equal. An EMPTY heading has the title '' in doc_toc and in these views.
+# ---------------------------------------------------------------------------
+
+statement ok
+INSTALL markdown FROM community;
+
+statement ok
+INSTALL webbed FROM community;
+
+statement ok
+INSTALL duck_block_utils FROM community;
+
+statement ok
+LOAD markdown;
+
+statement ok
+LOAD webbed;
+
+statement ok
+LOAD duck_block_utils;
+
+# html: skipped level, bold + link + code in a heading, an empty heading, a heading as the last row
+query IIIIIII
+SELECT section_id, section_path, parent_id, level, title, start_order, end_order
+FROM doc_sections('test/fixtures/sections_cases.html');
+----
+alpha	alpha	NULL	1	Alpha	1	4
+skipped	alpha/skipped	alpha	3	Skipped	3	4
+alpha-1	alpha-1	NULL	1	Alpha	5	6
+the-bold-and-link-and-code	the-bold-and-link-and-code	NULL	1	The bold and link and code	7	16
+(empty)	the-bold-and-link-and-code/	the-bold-and-link-and-code	2	(empty)	15	15
+last	the-bold-and-link-and-code/last	the-bold-and-link-and-code	2	Last	16	16
+
+# the formatted heading's own text excludes the words of its title, and its subsections' rows stay in its span
+query IT
+SELECT start_order, content FROM doc_sections('test/fixtures/sections_cases.html', content := true) ORDER BY start_order;
+----
+1	Alpha text.
+3	Skipped text.
+5	Dup text.
+7	Fmt text.
+15	(empty)
+16	(empty)
+
+# markdown keeps the link as written in the title; the rows are the same otherwise
+query IIII
+SELECT level, title, start_order, end_order FROM doc_sections('test/fixtures/sections_cases.md');
+----
+1	Alpha	1	4
+3	Skipped	3	4
+1	Alpha	5	6
+1	The bold and [link](http://e.com) and code	7	16
+2	(empty)	15	15
+2	Last	16	16
+
+query IT
+SELECT start_order, content FROM doc_sections('test/fixtures/sections_cases.md', content := true) ORDER BY start_order;
+----
+1	Alpha text.
+3	Skipped text.
+5	Dup text.
+7	Fmt text.
+15	(empty)
+16	(empty)
+
+# content := true against content := false: same rows
+query I
+SELECT count(*) FROM (
+    SELECT * FROM doc_sections('test/fixtures/sections_cases.html')
+    EXCEPT
+    SELECT * EXCLUDE (content) FROM doc_sections('test/fixtures/sections_cases.html', content := true));
+----
+0
+
+# WHY: the title of every section equals the title doc_toc gives the heading
+query I
+SELECT bool_and(s.title = t.title) FROM doc_sections('test/fixtures/sections_cases.html') s
+JOIN doc_toc('test/fixtures/sections_cases.html') t ON t.element_order = s.start_order;
+----
+true
+
+query I
+SELECT bool_and(s.title = t.title) FROM doc_sections('test/fixtures/sections_cases.md') s
+JOIN doc_toc('test/fixtures/sections_cases.md') t ON t.element_order = s.start_order;
+----
+true
+
+# two formats in one call keep their own ids and spans
+query TII
+SELECT filename, count(*), max(end_order) FROM doc_sections(['test/fixtures/sections_cases.html', 'test/fixtures/sections_cases.md']) GROUP BY filename ORDER BY filename;
+----
+test/fixtures/sections_cases.html	6	16
+test/fixtures/sections_cases.md	6	16
+
+# --- the ATTACH views ---
+statement ok
+ATTACH 'test/fixtures/sections_cases.html' AS h (TYPE panduck);
+
+# `title` is the full title, as doc_toc gives it. `id` is the heading's own id, and the spans stay.
+query IIII
+SELECT level, title, id, element_order FROM h.headings ORDER BY element_order;
+----
+1	Alpha	alpha	1
+3	Skipped	skipped	3
+1	Alpha	alpha	5
+1	The bold and link and code	the-bold-and-link-and-code	7
+2	(empty)	section	15
+2	Last	last	16
+
+query IIIII
+SELECT id, level, title, start_order, end_order FROM h.sections ORDER BY start_order;
+----
+alpha	1	Alpha	1	4
+skipped	3	Skipped	3	4
+alpha	1	Alpha	5	6
+the-bold-and-link-and-code	1	The bold and link and code	7	16
+section	2	(empty)	15	15
+last	2	Last	16	16
+
+query I
+SELECT bool_and(a.title = t.title) FROM h.headings a JOIN doc_toc('test/fixtures/sections_cases.html') t ON t.element_order = a.element_order;
+----
+true
+
+# the same views from markdown, where the heading text is kept as written
+statement ok
+ATTACH 'test/fixtures/sections_cases.md' AS m (TYPE panduck);
+
+query II
+SELECT title, element_order FROM m.headings WHERE element_order >= 7 ORDER BY element_order;
+----
+The bold and [link](http://e.com) and code	7
+(empty)	15
+Last	16

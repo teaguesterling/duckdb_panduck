@@ -22,6 +22,7 @@ SELECT * FROM doc_section_blocks((SELECT blocks FROM d), 'Methods');  -- ...of a
 SELECT * FROM doc_links('docs/*.md');             -- every link, with its file; also doc_images, doc_code_blocks
 SELECT * FROM doc_metadata('docs/*.md');          -- every key (title, author, ...), with its file
 SELECT * FROM doc_stats('docs/*.md');             -- one row per file: block, heading, link, word counts
+SELECT * FROM doc_sections('docs/*.md');          -- one row per heading: id, path, level, span; content := true adds its text
 SELECT * FROM doc_reader('page.html');            -- reading mode: drop nav, aside, page chrome
 
 -- A notebook's markdown cells are held raw, so it has no headings by default.

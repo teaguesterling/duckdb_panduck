@@ -1,0 +1,80 @@
+# name: test/sql/odt_alt_text.test
+# description: read_odt_blocks() gives an image its alt text (content) and title (attributes['title'])
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. An image's alt text is the one line of prose a reader of the table gets about it:
+# doc_images and any accessibility check read it from the image row's `content`, and the
+# title from attributes['title']. The markdown, html and epub readers put them there. This
+# reader left both NULL.
+#
+# ODF keeps them as children of the frame: <draw:frame><draw:image/><svg:title>..</svg:title>
+# <svg:desc>..</svg:desc></draw:frame>. `desc` is the alt text.
+#
+# test/fixtures/alt_text.odt was written by LibreOffice 24.2 (headless, a fresh user
+# profile), not by hand, from test/fixtures/alt_text.docx (make_alt_text_docx.py):
+#   soffice --headless -env:UserInstallation=file:///<scratch>/lo-profile \
+#       --convert-to odt --outdir <scratch>/out test/fixtures/alt_text.docx
+# The file holds no author or company. The printer name that LibreOffice put in
+# settings.xml was emptied. LibreOffice drops an empty <svg:desc/>, so the docx "empty"
+# case is an image with neither element here.
+# ---------------------------------------------------------------------------
+
+# WHY: the alt text and the title reach the image row, whichever of them is present.
+query IIII
+SELECT element_order, replace(content, chr(10), '|'), attributes['title'], attributes['src'] LIKE 'Pictures/%'
+FROM read_odt_blocks('test/fixtures/alt_text.odt') WHERE element_type = 'image' ORDER BY element_order;
+----
+2	Alt only	NULL	1
+5	NULL	Title only	1
+8	Alt both	Title both	1
+11	NULL	NULL	1
+14	NULL	NULL	1
+17	Fish & chips <b> "quoted" café 鴨	Ünï & <t>	1
+20	first line|second line	NULL	1
+23	First of two	NULL	1
+24	Second of two	T2	1
+
+# WHY: an image with no alt text and no title keeps the row it had: no `title` key is added.
+query IT
+SELECT element_order, map_keys(attributes)::VARCHAR = '[src]'
+FROM read_odt_blocks('test/fixtures/alt_text.odt') WHERE element_type = 'image' AND element_order IN (11, 14) ORDER BY element_order;
+----
+11	1
+14	1
+
+# WHY: a new value must not move any row. The paragraph that holds an image keeps content
+# NULL (the alt text is the image's, not the paragraph's); no row is added or lost.
+query I
+SELECT count(*) FROM read_odt_blocks('test/fixtures/alt_text.odt') WHERE element_type = 'paragraph' AND content IS NULL;
+----
+8
+
+query II
+SELECT count(*), max(element_order) FROM read_odt_blocks('test/fixtures/alt_text.odt');
+----
+31	30
+
+# WHY (decision, no code): an image inside a table cell has no row today. The table row
+# holds the cell text only, so that image and its alt text are not reported. Pinned so a
+# change is deliberate.
+query IT
+SELECT element_order, content FROM read_odt_blocks('test/fixtures/alt_text.odt') WHERE element_type = 'table';
+----
+26	{"headers":[],"rows":[["cell text",""]]}
+
+# WHY: a fixture with a frame and no svg:desc keeps NULL (nothing to read).
+query TT
+SELECT content, attributes['title'] FROM read_odt_blocks('test/fixtures/constructs.odt') WHERE element_type = 'image';
+----
+NULL	NULL
+
+# WHY: doc_images reads the same values.
+query IIII
+SELECT alt_text, title, url LIKE 'Pictures/%', element_order FROM doc_images('test/fixtures/alt_text.odt') ORDER BY element_order LIMIT 3;
+----
+Alt only	NULL	1	2
+NULL	Title only	1	5
+Alt both	Title both	1	8

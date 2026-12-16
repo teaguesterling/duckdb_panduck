@@ -573,6 +573,23 @@ void EmitBlock(const pugi::xml_node &node, const std::string &element_type, int 
 	out.push_back(std::move(block));
 }
 
+//! The text of an element and of everything under it, in document order. A <br> is a line
+//! break. pandoc writes a highlighted listing as <pre><code><span>..</span></code></pre>,
+//! so the text of a code block sits in descendants, not in the <pre>'s first text node.
+void AppendDescendantText(const pugi::xml_node &node, std::string &out) {
+	for (auto child : node.children()) {
+		if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata) {
+			out += child.value();
+		} else if (child.type() == pugi::node_element) {
+			if (Lower(child.name()) == "br") {
+				out += '\n';
+			} else {
+				AppendDescendantText(child, out);
+			}
+		}
+	}
+}
+
 void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<EpubBlock> &out, int depth) {
 	for (auto child : node.children()) {
 		if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata) {
@@ -622,9 +639,18 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 			block.css_class = SourceClasses(child);
 			// A <pre> means its whitespace is the content, so it is taken raw rather
 			// than through the run collector, which folds runs of spaces.
-			std::string text = child.text().get();
-			if (text.empty()) {
-				text = Trim(child.child_value());
+			std::string text;
+			bool nested = false;
+			for (auto grand : child.children()) {
+				nested = nested || grand.type() == pugi::node_element;
+			}
+			if (nested) {
+				AppendDescendantText(child, text);
+			} else {
+				text = child.text().get();
+				if (text.empty()) {
+					text = Trim(child.child_value());
+				}
 			}
 			block.content = text;
 			out.push_back(std::move(block));

@@ -14,14 +14,21 @@ require panduck
 #  - filename := true puts `filename` first, and each file is read and cut on its own: element_order
 #    restarts per file, so one file's section never runs into the next one.
 #  - a path listed twice is read once; rows are sorted by filename, then in today's order.
-# Native formats only (tex), so CI needs duck_block_utils but not markdown or webbed.
+# Native formats only (tex). CI needs duck_block_utils; markdown is installed too, because
+# expand_embedded := true delegates to it.
 # ---------------------------------------------------------------------------
 
 statement ok
 INSTALL duck_block_utils FROM community;
 
 statement ok
+INSTALL markdown FROM community;
+
+statement ok
 LOAD duck_block_utils;
+
+statement ok
+LOAD markdown;
 
 # the default call: same columns, and the single-document refusal is kept
 query II

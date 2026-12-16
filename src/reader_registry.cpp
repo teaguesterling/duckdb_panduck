@@ -2351,34 +2351,44 @@ hits AS (SELECT fn, element_order AS o,
 -- turning a duplicated title into two spans. In a many-file call: the first match of EACH file.
 h AS (SELECT fn, o, lvl FROM hits WHERE lower(match) IN ('contains', 'glob') OR rn = 1),
 -- Each match's span ends at the nearest following heading of the SAME OR HIGHER level, so
--- a chapter carries its subsections. LEFT JOIN rather than the old correlated `stop`,
--- because there are now many spans and each needs its own end.
+-- a chapter carries its subsections. NOT A RANGE JOIN of each match with every later heading of its
+-- file: with 20,000 matching headings in one file that pairs each match with each later one and ran out
+-- of memory in 8 GB. It is one windowed min per DISTINCT matched level and file, as `meta_next` is: `nxt`
+-- is the end a heading would have at that level, and a match reads its own row. The windows run over the
+-- body headings only (`bh`), so they cost the headings of the file times the few levels in use.
 --
 -- A SPAN NEVER LEAVES ITS FILE. In a many-file call the keys run on from one file to the next, so the
--- next heading is looked for in the file of the match (equality on fn), and an open end is that
--- file's own end. For one file, fn is one constant and this is the join it was.
-spans AS (SELECT h.o AS s_o, coalesce(min(nxt.element_order), e.o) AS e_o
-          FROM h JOIN eod e ON e.fn = h.fn
-          LEFT JOIN body nxt
-            ON nxt.fn = h.fn AND nxt.element_type = 'heading' AND nxt.element_order > h.o
-           AND coalesce(try_cast(nxt.attributes['heading_level'] AS INTEGER), 1) <= h.lvl
-          GROUP BY h.o, e.o),
+-- next heading is looked for in the file of the match (the window partitions by fn), and an open end is
+-- that file's own end. For one file, fn is one constant.
+bh AS (SELECT fn, element_order AS o, coalesce(try_cast(attributes['heading_level'] AS INTEGER), 1) AS lvl
+       FROM body WHERE element_type = 'heading'),
+nxt AS (SELECT l.fn, l.lvl AS h_l, n.o,
+               min(CASE WHEN n.lvl <= l.lvl THEN n.o END)
+                 OVER (PARTITION BY l.fn, l.lvl ORDER BY n.o ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS nx
+        FROM (SELECT DISTINCT fn, lvl FROM h) l JOIN bh n ON n.fn = l.fn),
+spans AS (SELECT h.o AS s_o, coalesce(x.nx, e.o) AS e_o
+          FROM h JOIN nxt x ON x.fn = h.fn AND x.h_l = h.lvl AND x.o = h.o
+                 JOIN eod e ON e.fn = h.fn),
 -- DROP A SPAN CONTAINED BY ANOTHER MATCHED SPAN. The test is "contained by", not
--- "overlaps": two matches at the same level are disjoint and BOTH must survive. A strict
--- `<` on the start is enough because element_order is unique per block, so no two spans
+-- "overlaps": two matches at the same level are disjoint and BOTH must survive. A span is dropped when
+-- the running maximum of the ENDS of the spans that start before it is at or past its own end -- one
+-- window, in place of a self join of the spans. element_order is unique per block, so no two spans
 -- share a start. Across files nothing is dropped by mistake: a span ends at or before the first key of
 -- the next file, and the next file's spans start there or later.
-keep AS (SELECT s.s_o, s.e_o FROM spans s
-         WHERE NOT EXISTS (SELECT 1 FROM spans p WHERE p.s_o < s.s_o AND p.e_o >= s.e_o))
+keep AS (SELECT s_o, e_o FROM (SELECT s_o, e_o,
+                                      max(e_o) OVER (ORDER BY s_o ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pm
+                               FROM spans)
+         WHERE pm IS NULL OR pm < e_o)
 )SQL";
 //! The closing SELECT is the one part the one-file and the many-file call do not share. `src_order` is
 //! the number each file shows; `element_order` is the key, unique over all files in a many-file call.
 static const std::string DOC_SECTION_TAIL = R"SQL(
 FROM body b
--- EXISTS, not a join: it emits each block at most once whatever the spans do. After the
--- containment drop they are disjoint and a join would agree, but this does not depend on
--- that argument holding.
-WHERE EXISTS (SELECT 1 FROM keep k WHERE b.element_order >= k.s_o AND b.element_order < k.e_o)
+-- A block is inside a kept span when the running maximum of the ends of the kept spans that start at or
+-- before it is past it. The kept spans are disjoint, so only the last one that started can reach it, and
+-- each block is emitted at most once. The join is an equality on the start: one row per block.
+LEFT JOIN keep k ON k.s_o = b.element_order
+QUALIFY coalesce(max(k.e_o) OVER (ORDER BY b.element_order ROWS UNBOUNDED PRECEDING), 0) > b.element_order
 ORDER BY b.element_order
 )SQL";
 //! The many-file head: all files read once, numbered file by file. `fn` is the file, `element_order` the

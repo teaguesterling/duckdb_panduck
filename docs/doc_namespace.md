@@ -33,6 +33,10 @@ the default `filename := false` the call and its refusal of several documents ar
 same holds for `doc_section` and `doc_search_sections` below. `NULL` for `filename` is refused by
 name, and a `NULL` element in a list fails with "a multi-document source contains a NULL path".
 
+An explicit `format` other than `'auto'` is refused by name when the source resolves to two or more
+different files, because each file in a many-file call is read by its extension. Make one call per
+file, or leave `format` out. One file keeps `format`, also in a one-element list.
+
 ```sql
 SELECT filename, level, title, id
 FROM doc_toc(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], filename := true);
@@ -499,6 +503,9 @@ FROM doc_code_blocks('test/fixtures/constructs.rst');
 - A document with nothing to list gives no rows. A missing file, a glob with no match and a
   pdf file in a many-file call fail, as for `read_panduck_doc`. A yaml or toml file is one
   `metadata` block, as in a one-file call.
+- The same rule for `format` holds for these functions and for `doc_metadata`, `doc_stats` and
+  `doc_sections`: an explicit `format` other than `'auto'` fails by name when the source resolves to
+  two or more different files (each file is read by its extension); one file keeps it.
 
 ## `doc_metadata(src)` and `doc_stats(src)`
 

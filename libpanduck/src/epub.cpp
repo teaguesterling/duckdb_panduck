@@ -388,6 +388,15 @@ void AppendRun(std::vector<Run> &runs, const RunFormat &fmt, const std::string &
 	runs.push_back(Run {fmt, text, href, src});
 }
 
+//! The `src` of an <img>, resolved against the content document unless it is a URL or a data URI.
+std::string ImageSrc(const pugi::xml_node &img, const std::string &base_dir) {
+	std::string src = img.attribute("src").value();
+	if (src.find("://") == std::string::npos && src.compare(0, 5, "data:") != 0) {
+		src = ResolvePath(base_dir, src);
+	}
+	return src;
+}
+
 void CollectRuns(const pugi::xml_node &node, const RunFormat &inherited, const std::string &href, const CssRules &rules,
                  const std::string &base_dir, std::vector<Run> &runs) {
 	for (auto child : node.children()) {
@@ -417,11 +426,7 @@ void CollectRuns(const pugi::xml_node &node, const RunFormat &inherited, const s
 			// deliberately NOT resolved: a link may point outside the book and
 			// carries a #fragment that resolution would drop, so it is reported
 			// exactly as authored.
-			std::string src = child.attribute("src").value();
-			if (src.find("://") == std::string::npos && src.compare(0, 5, "data:") != 0) {
-				src = ResolvePath(base_dir, src);
-			}
-			runs.push_back(Run {inherited, child.attribute("alt").value(), std::string(), src});
+			runs.push_back(Run {inherited, child.attribute("alt").value(), std::string(), ImageSrc(child, base_dir)});
 			continue;
 		}
 		std::string child_href = href;
@@ -691,6 +696,16 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 			if (block.language.empty()) {
 				block.language = LanguageFromClass(child.attribute("class").value());
 			}
+			out.push_back(std::move(block));
+		} else if (tag == "img") {
+			// An <img> that is not inside a text block, as in <figure><img><figcaption>.
+			// Inside a paragraph it is an inline row, from CollectRuns. Same shape as that
+			// row: alt text as content, the archive member as src.
+			EpubBlock block;
+			block.element_type = DuckBlockVocabulary::TYPE_IMAGE;
+			block.level = depth;
+			block.content = child.attribute("alt").value();
+			block.src = ImageSrc(child, ctx.base_dir);
 			out.push_back(std::move(block));
 		} else if (tag == "ul" || tag == "ol" || tag == "dl") {
 			// A LIST IS A CONTAINER. Previously these fell through to the
@@ -1466,6 +1481,9 @@ std::vector<Block> ReadEpub(ByteSource &source, ContainerStatus &status) {
 		}
 		if (!block.language.empty()) {
 			row.attributes["language"] = block.language;
+		}
+		if (!block.src.empty()) {
+			row.attributes["src"] = block.src;
 		}
 		if (!block.key.empty()) {
 			row.attributes[DuckBlockVocabulary::ATTR_KEY] = block.key;

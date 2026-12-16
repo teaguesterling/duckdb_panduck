@@ -66,6 +66,8 @@ struct EpubBlock {
 	//! `code` only: the language the class of the <pre> or <code> names, as written
 	//! (`language-rust` or pandoc's `sourceCode rust`). Empty when it names none.
 	std::string language;
+	//! `image` only: the archive member the <img> names, in attributes['src'].
+	std::string src;
 	std::string element_type; //!< heading, paragraph, list_item, blockquote, div,
 	                          //!< code, hr
 	std::string content;      //!< flattened text; empty when inlines are populated

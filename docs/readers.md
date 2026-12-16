@@ -188,6 +188,15 @@ that, and `../images/cover.png` is meaningless without knowing which chapter sai
 `<a href>` is deliberately left **as authored**: a link may point outside the book, and
 carries a `#fragment` that resolution would drop.
 
+An `<img>` outside a paragraph, as in `<figure><img><figcaption>`, is an `image` row of its
+own with the alt text as `content` and the archive member as `attributes['src']`, in document
+order and before the figure's caption. An SVG `<image>` is not read.
+
+A code block's `content` is the full text of its `<pre>`, including text inside `<code>` and
+highlighting `<span>` elements. `attributes['language']` comes from the class of the `<pre>` or
+`<code>`: `language-xxx`, or `sourceCode xxx` as pandoc writes it. A class that names no
+language gives no key.
+
 !!! note "panduck reads a legal EPUB that pandoc rejects"
     Manifest hrefs are relative to the package document, so a book whose `.opf` sits in a
     subdirectory climbs out with `../`. pandoc concatenates without normalising and fails

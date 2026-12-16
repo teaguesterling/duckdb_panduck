@@ -81,3 +81,36 @@ SELECT count(*) FROM read_epub_blocks('test/fixtures/epub_code_figures.epub')
 WHERE attributes['language'] IS NOT NULL AND element_type <> 'code';
 ----
 0
+
+# ---------------------------------------------------------------------------
+# R3. An <img> outside a text block gives an image row with its alt text as content and its
+# archive member as attributes['src'], in document order, before the figure's caption. The
+# caption row is as it was. An <img> inside a paragraph is the inline row it always was.
+# An SVG <image> gives no row: it is not an <img>, and nothing asked for it.
+# ---------------------------------------------------------------------------
+query TTTT
+SELECT kind, element_type, coalesce(nullif(content, ''), '-'), coalesce(attributes['src'], '-')
+FROM read_epub_blocks('test/fixtures/epub_code_figures.epub')
+WHERE element_type IN ('image', 'caption') ORDER BY element_order;
+----
+inline	image	inline alt	OEBPS/media/inline.png
+block	image	A cap	OEBPS/media/file0.png
+block	caption	A cap	-
+block	image	bare alt	OEBPS/media/bare.png
+block	image	quote alt	OEBPS/media/in-quote.png
+block	image	one	OEBPS/media/one.png
+block	image	two	OEBPS/media/two.png
+block	caption	Two images	-
+block	image	-	OEBPS/media/noalt.png
+
+# doc_images lists them all, and the document's order is kept.
+query TT
+SELECT coalesce(alt_text, '-'), url FROM doc_images('test/fixtures/epub_code_figures.epub') ORDER BY element_order;
+----
+inline alt	OEBPS/media/inline.png
+A cap	OEBPS/media/file0.png
+bare alt	OEBPS/media/bare.png
+quote alt	OEBPS/media/in-quote.png
+one	OEBPS/media/one.png
+two	OEBPS/media/two.png
+-	OEBPS/media/noalt.png

@@ -398,7 +398,14 @@ void CheckLookupDoesNotWalkTheDirectory() {
 		CHECK(zip.Read(("tail/last" + std::to_string(i % 4) + ".xml").c_str(), out));
 		CHECK_EQ(out, "last" + std::to_string(i % 4));
 	}
-	const size_t used = source.calls - after_open;
+	// A name that is not there is answered by the index: no read, no fallback walk.
+	const size_t before_misses = source.calls;
+	for (int i = 0; i < reads; i++) {
+		std::string out;
+		CHECK(!zip.Read(("tail/missing" + std::to_string(i) + ".xml").c_str(), out));
+	}
+	CHECK_EQ(source.calls, before_misses);
+	const size_t used = before_misses - after_open;
 	CHECK_MSG(used <= 200, std::to_string(reads) + " reads of members at the end of a 65,000-member archive took " +
 	                           std::to_string(used) + " ByteSource reads; a walk per read costs about 16 each");
 }

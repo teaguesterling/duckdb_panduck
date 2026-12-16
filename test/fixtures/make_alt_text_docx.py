@@ -3,10 +3,6 @@
 
 wp:docPr carries the alt text (descr) and the title (title) of a DOCX image. Each paragraph
 below is one case; a short text paragraph before it ("case: <name>") names it.
-alt_text.odt is made from this file by LibreOffice, not by hand:
-
-    soffice --headless -env:UserInstallation=file:///<scratch>/lo-profile \
-        --convert-to odt --outdir <scratch>/out test/fixtures/alt_text.docx
 
 The members other than word/document.xml come from rich.docx unchanged.
 

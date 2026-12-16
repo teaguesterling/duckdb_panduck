@@ -573,6 +573,38 @@ void EmitBlock(const pugi::xml_node &node, const std::string &element_type, int 
 	out.push_back(std::move(block));
 }
 
+//! The language a class attribute names, as written, or "". `language-xxx` is HTML5's form.
+//! `sourceCode xxx` is pandoc's: the first token that is not one of pandoc's own markers.
+//! A class with neither (`highlight`, `sourceCode` alone) names no language.
+std::string LanguageFromClass(const std::string &classes) {
+	std::vector<std::string> tokens;
+	size_t start = 0;
+	while (start < classes.size()) {
+		auto begin = classes.find_first_not_of(" \t\n\r", start);
+		if (begin == std::string::npos) {
+			break;
+		}
+		auto end = classes.find_first_of(" \t\n\r", begin);
+		tokens.push_back(classes.substr(begin, end == std::string::npos ? std::string::npos : end - begin));
+		start = end == std::string::npos ? classes.size() : end;
+	}
+	bool pandoc = false;
+	for (auto &t : tokens) {
+		if (t.compare(0, 9, "language-") == 0 && t.size() > 9) {
+			return t.substr(9);
+		}
+		pandoc = pandoc || t == "sourceCode";
+	}
+	if (pandoc) {
+		for (auto &t : tokens) {
+			if (t != "sourceCode" && t != "numberSource" && t != "numberLines" && t != "lineAnchors") {
+				return t;
+			}
+		}
+	}
+	return std::string();
+}
+
 //! The text of an element and of everything under it, in document order. A <br> is a line
 //! break. pandoc writes a highlighted listing as <pre><code><span>..</span></code></pre>,
 //! so the text of a code block sits in descendants, not in the <pre>'s first text node.
@@ -653,6 +685,12 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 				}
 			}
 			block.content = text;
+			// The <code> child's class is the cleaner one: pandoc puts numberSource and
+			// numberLines on the <pre>.
+			block.language = LanguageFromClass(child.child("code").attribute("class").value());
+			if (block.language.empty()) {
+				block.language = LanguageFromClass(child.attribute("class").value());
+			}
 			out.push_back(std::move(block));
 		} else if (tag == "ul" || tag == "ol" || tag == "dl") {
 			// A LIST IS A CONTAINER. Previously these fell through to the
@@ -1425,6 +1463,9 @@ std::vector<Block> ReadEpub(ByteSource &source, ContainerStatus &status) {
 		}
 		if (!block.css_class.empty()) {
 			row.attributes["class"] = block.css_class;
+		}
+		if (!block.language.empty()) {
+			row.attributes["language"] = block.language;
 		}
 		if (!block.key.empty()) {
 			row.attributes[DuckBlockVocabulary::ATTR_KEY] = block.key;

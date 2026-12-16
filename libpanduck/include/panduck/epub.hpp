@@ -63,6 +63,9 @@ struct EpubBlock {
 	//! page N began, which citation and library workflows need and which this
 	//! reader discarded until 2026-09-01.
 	std::string page_number;
+	//! `code` only: the language the class of the <pre> or <code> names, as written
+	//! (`language-rust` or pandoc's `sourceCode rust`). Empty when it names none.
+	std::string language;
 	std::string element_type; //!< heading, paragraph, list_item, blockquote, div,
 	                          //!< code, hr
 	std::string content;      //!< flattened text; empty when inlines are populated

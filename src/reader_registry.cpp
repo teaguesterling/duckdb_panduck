@@ -1191,15 +1191,15 @@ void RegisterScan(ClientContext &, TableFunctionInput &input, DataChunk &output)
 //! the default call and once per file for filename := true. A macro cannot call itself, so the
 //! many-file call needs this name.
 const DefaultTableMacro DOC_TOC_ONE_MACRO = {DEFAULT_SCHEMA,
-                                         "panduck_doc_toc_one",
-                                         {"src", nullptr},
-                                         {{"format", "'auto'"},
-                                          // Threaded so a notebook is navigable. Without it doc_toc on an .ipynb
-                                          // returns 0 rows -- the headings sit inside a raw markdown cell, which
-                                          // is exactly what expansion discharges.
-                                          {"expand_embedded", "false"},
-                                          {nullptr, nullptr}},
-                                         R"SQL(
+                                             "panduck_doc_toc_one",
+                                             {"src", nullptr},
+                                             {{"format", "'auto'"},
+                                              // Threaded so a notebook is navigable. Without it doc_toc on an .ipynb
+                                              // returns 0 rows -- the headings sit inside a raw markdown cell, which
+                                              // is exactly what expansion discharges.
+                                              {"expand_embedded", "false"},
+                                              {nullptr, nullptr}},
+                                             R"SQL(
 SELECT * FROM query(
     -- GUARDED HERE, NOT INHERITED FROM read_panduck_doc, because this macro does not pass
     -- `format` along as a VALUE -- it renders it into SQL text through panduck_quote, which
@@ -1279,12 +1279,12 @@ SELECT * FROM query(
 )
 )SQL"};
 
-const DefaultTableMacro DOC_TOC_MACRO = {DEFAULT_SCHEMA,
-                                         "doc_toc",
-                                         {"src", nullptr},
-                                         {{"format", "'auto'"}, {"expand_embedded", "false"}, {"filename", "false"},
-                                          {nullptr, nullptr}},
-                                         R"SQL(
+const DefaultTableMacro DOC_TOC_MACRO = {
+    DEFAULT_SCHEMA,
+    "doc_toc",
+    {"src", nullptr},
+    {{"format", "'auto'"}, {"expand_embedded", "false"}, {"filename", "false"}, {nullptr, nullptr}},
+    R"SQL(
 SELECT * FROM query(
     CASE WHEN filename IS NULL
     THEN error('panduck: cannot use NULL as argument for "filename"')
@@ -1443,7 +1443,8 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      "CASE WHEN src IS NULL THEN 'NULL::VARCHAR' ELSE "
      "list_transform([panduck_source_list(src)], lambda l: "
      "  CASE WHEN len(l) = 1 THEN panduck_lit(l[1]) "
-     "       ELSE '[' || array_to_string(list_transform(l, lambda p: panduck_lit(p)), ', ') || ']::VARCHAR[]' END)[1] END"},
+     "       ELSE '[' || array_to_string(list_transform(l, lambda p: panduck_lit(p)), ', ') || ']::VARCHAR[]' END)[1] "
+     "END"},
 
     // Build the UNION ALL that dispatch runs. One arm per path, joined in list
     // order.
@@ -2369,12 +2370,15 @@ const DefaultTableMacro DOC_SECTION_ONE_MACRO = {
     {{"format", "'auto'"}, {"match", "'exact'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
     DOC_SECTION_SQL.c_str()};
 
-const DefaultTableMacro DOC_SECTION_MACRO = {
-    DEFAULT_SCHEMA,
-    "doc_section",
-    {"src", "section", nullptr},
-    {{"format", "'auto'"}, {"match", "'exact'"}, {"expand_embedded", "false"}, {"filename", "false"}, {nullptr, nullptr}},
-    R"SQL(
+const DefaultTableMacro DOC_SECTION_MACRO = {DEFAULT_SCHEMA,
+                                             "doc_section",
+                                             {"src", "section", nullptr},
+                                             {{"format", "'auto'"},
+                                              {"match", "'exact'"},
+                                              {"expand_embedded", "false"},
+                                              {"filename", "false"},
+                                              {nullptr, nullptr}},
+                                             R"SQL(
 SELECT * FROM query(
     CASE WHEN filename IS NULL
     THEN error('panduck: cannot use NULL as argument for "filename"')
@@ -2545,12 +2549,15 @@ const DefaultTableMacro DOC_SEARCH_SECTIONS_ONE_MACRO = {
     {{"format", "'auto'"}, {"match", "'contains'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
     DOC_SEARCH_SECTIONS_SQL.c_str()};
 
-const DefaultTableMacro DOC_SEARCH_SECTIONS_MACRO = {
-    DEFAULT_SCHEMA,
-    "doc_search_sections",
-    {"src", "pattern", nullptr},
-    {{"format", "'auto'"}, {"match", "'contains'"}, {"expand_embedded", "false"}, {"filename", "false"}, {nullptr, nullptr}},
-    R"SQL(
+const DefaultTableMacro DOC_SEARCH_SECTIONS_MACRO = {DEFAULT_SCHEMA,
+                                                     "doc_search_sections",
+                                                     {"src", "pattern", nullptr},
+                                                     {{"format", "'auto'"},
+                                                      {"match", "'contains'"},
+                                                      {"expand_embedded", "false"},
+                                                      {"filename", "false"},
+                                                      {nullptr, nullptr}},
+                                                     R"SQL(
 SELECT * FROM query(
     CASE WHEN filename IS NULL
     THEN error('panduck: cannot use NULL as argument for "filename"')
@@ -4114,12 +4121,27 @@ void RegisterReaderRegistry(ExtensionLoader &loader) {
 	                      {"SELECT * FROM panduck_register_doc_reader('custom', 'read_custom', "
 	                       "['.custom'])"});
 
-	for (auto *tm :
-	     {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_ONE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO, &READ_PDF_BLOCKS_IMPL_MACRO,
-	      &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_ONE_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO,
-	      &DOC_SEARCH_SECTIONS_ONE_MACRO, &DOC_SEARCH_SECTIONS_MACRO,
-	      &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO, &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO,
-	      &DOC_LINKS_MACRO, &DOC_IMAGES_MACRO, &DOC_CODE_BLOCKS_MACRO, &DOC_METADATA_MACRO, &DOC_STATS_MACRO}) {
+	for (auto *tm : {&READ_DOC_MACRO,
+	                 &READ_TABLE_MACRO,
+	                 &DOC_TOC_ONE_MACRO,
+	                 &DOC_TOC_MACRO,
+	                 &DEPENDENCIES_MACRO,
+	                 &READ_PDF_BLOCKS_IMPL_MACRO,
+	                 &READ_PDF_BLOCKS_MACRO,
+	                 &DOC_SECTION_ONE_MACRO,
+	                 &DOC_SECTION_MACRO,
+	                 &DOC_CONTAINER_MACRO,
+	                 &DOC_SEARCH_SECTIONS_ONE_MACRO,
+	                 &DOC_SEARCH_SECTIONS_MACRO,
+	                 &DOC_SECTION_BLOCKS_MACRO,
+	                 &DOC_SEARCH_SECTIONS_BLOCKS_MACRO,
+	                 &DOC_READER_MACRO,
+	                 &DOC_READER_BLOCKS_MACRO,
+	                 &DOC_LINKS_MACRO,
+	                 &DOC_IMAGES_MACRO,
+	                 &DOC_CODE_BLOCKS_MACRO,
+	                 &DOC_METADATA_MACRO,
+	                 &DOC_STATS_MACRO}) {
 		auto info = DefaultTableFunctionGenerator::CreateTableMacroInfo(*tm);
 		loader.RegisterFunction(*info);
 	}

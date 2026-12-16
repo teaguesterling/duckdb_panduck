@@ -95,7 +95,8 @@ still resolves.
 
 **Reads:** tables (`w:tbl`, header rows from `w:tblHeader`), lists (`w:numPr`, with the
 type resolved through `numbering.xml` — `numId` 0 means *no* numbering, not "list zero"),
-images (`a:blip r:embed` resolved through the relationships part), footnotes, and
+images (`a:blip r:embed` resolved through the relationships part; the alt text is the row's
+`content` and the title is `attributes['title']`, both from `wp:docPr`), footnotes, and
 blockquotes. Tables were not flattened before they were read — they were **dropped**: the
 reader walked only the paragraph elements, and a table is their sibling.
 
@@ -124,7 +125,8 @@ except the styles that matter are generated per document and live in `content.xm
 
 **Reads:** list structure (`text:list` nesting, with orderedness resolved **per level**
 from the list style — an ODT list can be ordered at one level and bulleted at the next),
-tables (`table:table`), images (`draw:frame`/`draw:image`), footnotes (the note *body*,
+tables (`table:table`), images (`draw:frame`/`draw:image`; the alt text `svg:desc` is the row's
+`content` and `svg:title` is `attributes['title']`), footnotes (the note *body*,
 not the citation mark), and blockquotes via the style parent chain.
 
 **Not yet read:** nothing structural outstanding.

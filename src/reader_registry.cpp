@@ -2711,14 +2711,17 @@ v AS (
 ),
 yl AS (
     SELECT filename, element_order, ln, rtrim(line, chr(13)) AS line
-    FROM (SELECT filename, element_order, unnest(string_split(content, chr(10))) AS line,
-                 unnest(generate_series(1, len(string_split(content, chr(10))))) AS ln
-          FROM b
-          WHERE element_type = 'metadata' AND encoding = 'yaml' AND NOT regexp_matches(content, '^\s*[{\[]'))
+    FROM (SELECT filename, element_order, unnest(parts) AS line, unnest(generate_series(1, len(parts))) AS ln
+          -- A byte order mark is not part of the first key; a line ends with CRLF, CR or LF.
+          FROM (SELECT filename, element_order,
+                       string_split_regex(CASE WHEN starts_with(content, chr(65279)) THEN substr(content, 2)
+                                               ELSE content END, '\r\n|\r|\n') AS parts
+                FROM b
+                WHERE element_type = 'metadata' AND encoding = 'yaml' AND NOT regexp_matches(content, '^\s*[{\[]')))
     WHERE NOT regexp_matches(line, '^(-(\s|$)|---|\.\.\.)')
 ),
 yk AS (
-    SELECT filename, element_order, ln,
+    SELECT filename, element_order, ln, line,
            CASE WHEN regexp_matches(line, '^"((?:[^"\\]|\\.)*)"[ \t]*:(?:[ \t]+(.*))?$')
                 THEN regexp_extract(line, '^"((?:[^"\\]|\\.)*)"[ \t]*:(?:[ \t]+(.*))?$', ['k', 'v'])
                 WHEN regexp_matches(line, '^''((?:[^'']|'''')*)''[ \t]*:(?:[ \t]+(.*))?$')
@@ -2729,8 +2732,12 @@ yk AS (
     FROM yl
 ),
 y AS (
-    SELECT filename, kv.k AS key,
-           trim(regexp_replace(trim(kv.v), '^"(.*)"$|^''(.*)''$', '\1\2')) AS value,
+    -- In single quotes, two quotes are one quote (YAML); in double quotes a quote stays as it is.
+    SELECT filename,
+           CASE WHEN starts_with(line, '''') THEN replace(kv.k, '''''', '''') ELSE kv.k END AS key,
+           CASE WHEN regexp_matches(trim(kv.v), '^''.*''$')
+                THEN trim(replace(regexp_replace(trim(kv.v), '^''(.*)''$', '\1'), '''''', ''''))
+                ELSE trim(regexp_replace(trim(kv.v), '^"(.*)"$', '\1')) END AS value,
            element_order, ln
     FROM yk WHERE kv IS NOT NULL
 )
@@ -2891,6 +2898,10 @@ SELECT * FROM query(
     THEN error('panduck: cannot use NULL as argument for "format"')
     WHEN content IS NULL
     THEN error('panduck: cannot use NULL as argument for "content"')
+    -- A NULL element is named as one, as in read_panduck_doc. Quoted below it would be '' and the
+    -- read would name an empty path.
+    WHEN list_bool_or(list_transform(panduck_source_list(src), lambda p: p IS NULL))
+    THEN error('panduck: a multi-document source contains a NULL path')
     WHEN NOT panduck_ensure_extension('duck_block_utils')
     THEN error('panduck: doc_sections needs the duck_block_utils extension (INSTALL duck_block_utils FROM community)')
     WHEN NOT panduck_function_exists('duck_blocks_sections_structs')
@@ -3646,10 +3657,11 @@ WITH needed AS (
     WHERE reader_ext IS NOT NULL AND reader_ext <> '' AND reader_ext NOT IN ('panduck', 'core')
     GROUP BY reader_ext
     UNION ALL
-    -- NOT A READER, so it has no registry row -- but doc_toc and doc_render call its
-    -- functions by name at runtime and fail without it. Listing only reader_ext would have
+    -- NOT A READER, so it has no registry row -- but doc_toc, doc_sections and doc_render
+    -- (text output) call its functions by name at runtime and fail without it. The list is every
+    -- function that checks for it with panduck_ensure_extension('duck_block_utils'). Listing only reader_ext would have
     -- reported panduck as needing nothing for its own doc_* namespace.
-    SELECT 'duck_block_utils', 'doc_toc, doc_render'
+    SELECT 'duck_block_utils', 'doc_render, doc_sections, doc_toc'
 )
 SELECT n.extension,
        n.required_for,

@@ -124,7 +124,8 @@ except the styles that matter are generated per document and live in `content.xm
 
 **Reads:** list structure (`text:list` nesting, with orderedness resolved **per level**
 from the list style — an ODT list can be ordered at one level and bulleted at the next),
-tables (`table:table`), images (`draw:frame`/`draw:image`), footnotes (the note *body*,
+tables (`table:table`), images (`draw:frame`/`draw:image`; the alt text `svg:desc` is the row's
+`content` and `svg:title` is `attributes['title']`), footnotes (the note *body*,
 not the citation mark), and blockquotes via the style parent chain.
 
 **Not yet read:** nothing structural outstanding.

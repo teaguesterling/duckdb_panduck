@@ -1,0 +1,137 @@
+# name: test/sql/doc_many_files_format_refusals.test
+# description: an explicit or NULL format is refused when a call needs it refused, with no community extension
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# WHY. These refusals are raised before any community extension is asked for, so this file
+# needs no network: doc_many_files_format.test installs duck_block_utils first and is skipped
+# whole where INSTALL cannot run.
+# ---------------------------------------------------------------------------
+
+statement error
+SELECT * FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'Alpha', format := 'latex', filename := true);
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_section('test/fixtures/*section*.tex', 'Alpha', format := 'latex', filename := true);
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_search_sections(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'text', format := 'latex', filename := true);
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_search_sections('test/fixtures/*section*.tex', 'text', format := 'latex', filename := true);
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_links(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_links('test/fixtures/*section*.tex', format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_images(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_images('test/fixtures/*section*.tex', format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_code_blocks(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_code_blocks('test/fixtures/*section*.tex', format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_metadata(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_metadata('test/fixtures/*section*.tex', format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_stats(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+statement error
+SELECT * FROM doc_stats('test/fixtures/*section*.tex', format := 'latex');
+----
+each file in a many-file call is read by its extension
+
+# ---------------------------------------------------------------------------
+# A NULL format is refused with one clear error, for one file and for several, by the nine
+# functions alike. It used to give "This is a panduck bug" for one file and be ignored for
+# several, in these five.
+# ---------------------------------------------------------------------------
+
+statement error
+SELECT * FROM doc_metadata('test/fixtures/sections_cases.tex', format := NULL);
+----
+cannot use NULL as argument for "format"
+
+statement error
+SELECT * FROM doc_metadata(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := NULL);
+----
+cannot use NULL as argument for "format"
+
+statement error
+SELECT * FROM doc_stats('test/fixtures/sections_cases.tex', format := NULL);
+----
+cannot use NULL as argument for "format"
+
+statement error
+SELECT * FROM doc_stats(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := NULL);
+----
+cannot use NULL as argument for "format"
+
+statement error
+SELECT * FROM doc_links('test/fixtures/sections_cases.tex', format := NULL);
+----
+cannot use NULL as argument for "format"
+
+statement error
+SELECT * FROM doc_links(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := NULL);
+----
+cannot use NULL as argument for "format"
+
+statement error
+SELECT * FROM doc_images('test/fixtures/sections_cases.tex', format := NULL);
+----
+cannot use NULL as argument for "format"
+
+statement error
+SELECT * FROM doc_images(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := NULL);
+----
+cannot use NULL as argument for "format"
+
+statement error
+SELECT * FROM doc_code_blocks('test/fixtures/sections_cases.tex', format := NULL);
+----
+cannot use NULL as argument for "format"
+
+statement error
+SELECT * FROM doc_code_blocks(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], format := NULL);
+----
+cannot use NULL as argument for "format"

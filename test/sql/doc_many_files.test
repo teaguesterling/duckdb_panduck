@@ -141,7 +141,7 @@ test/fixtures/sections_cases.tex	8	paragraph	Fmt text.
 query II
 SELECT filename, count(*) FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], 'Alpha', filename := true) GROUP BY filename ORDER BY filename;
 ----
-test/fixtures/sections_cases.tex	6
+test/fixtures/sections_cases.tex	4
 
 # a one-file call with filename := true: the same blocks as the default call
 query I

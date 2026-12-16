@@ -1187,8 +1187,11 @@ void RegisterScan(ClientContext &, TableFunctionInput &input, DataChunk &output)
 // signatures against what those macros need, which is a separate change from
 // this rename.
 
-const DefaultTableMacro DOC_TOC_MACRO = {DEFAULT_SCHEMA,
-                                         "doc_toc",
+//! The one-document macro: what doc_toc was before `filename`. doc_toc (below) calls it, once for
+//! the default call and once per file for filename := true. A macro cannot call itself, so the
+//! many-file call needs this name.
+const DefaultTableMacro DOC_TOC_ONE_MACRO = {DEFAULT_SCHEMA,
+                                         "panduck_doc_toc_one",
                                          {"src", nullptr},
                                          {{"format", "'auto'"},
                                           // Threaded so a notebook is navigable. Without it doc_toc on an .ipynb
@@ -1272,6 +1275,24 @@ SELECT * FROM query(
          ', format := ' || panduck_quote(format) ||
          ', expand_embedded := ' || CASE WHEN expand_embedded THEN 'true' ELSE 'false' END ||
          ') b))) AS t)'
+    END
+)
+)SQL"};
+
+const DefaultTableMacro DOC_TOC_MACRO = {DEFAULT_SCHEMA,
+                                         "doc_toc",
+                                         {"src", nullptr},
+                                         {{"format", "'auto'"}, {"expand_embedded", "false"}, {"filename", "false"},
+                                          {nullptr, nullptr}},
+                                         R"SQL(
+SELECT * FROM query(
+    CASE WHEN filename IS NULL
+    THEN error('panduck: cannot use NULL as argument for "filename"')
+    WHEN filename
+    THEN panduck_many_sql(src, 'panduck_doc_toc_one',
+             ', format := ' || panduck_lit(format) || ', expand_embedded := ' || panduck_bool_lit(expand_embedded))
+    ELSE 'SELECT * FROM panduck_doc_toc_one(' || panduck_src_lit(src) || ', format := ' || panduck_lit(format) ||
+             ', expand_embedded := ' || panduck_bool_lit(expand_embedded) || ')'
     END
 )
 )SQL"};
@@ -1375,8 +1396,54 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      "              ELSE '[' || array_to_string(list_transform(list_sort(list_distinct(l)), "
      "                          lambda p: panduck_quote(p)), ', ') || ']' END || "
      "         ', format := ' || panduck_quote(format) || "
-     "         ', filename := true, expand_embedded := ' || coalesce(expand_embedded, false)::VARCHAR || ')' "
+     "         ', filename := true, expand_embedded := ' || coalesce(expand_embedded::BOOLEAN, false)::VARCHAR || ')' "
      "  END)[1]"},
+
+    // THE MANY-FILE CALL OF doc_toc, doc_section AND doc_search_sections (filename := true).
+    // These three cut a document by element_order, which restarts in every file, so one SELECT
+    // over all files would run a section into the next file. The call is one arm per file instead:
+    // the one-document macro `fn` on each path, with `filename` put first, rows sorted by filename
+    // and then by element_order (the order each macro has for one file). A path listed twice is one
+    // arm: the list is deduplicated and sorted, as in panduck_doc_once_sql. `tail` is the text
+    // after the path in the call, made with panduck_lit and panduck_bool_lit so no value reaches
+    // the SQL unquoted. A NULL element is an error, as in read_panduck_doc.
+    {DEFAULT_SCHEMA,
+     "panduck_many_sql",
+     {"src", "fn", "tail", nullptr},
+     {{nullptr, nullptr}},
+     "list_transform([panduck_source_list(src)], lambda l: "
+     "  CASE WHEN list_bool_or(list_transform(l, lambda p: p IS NULL)) "
+     "       THEN error('panduck: a multi-document source contains a NULL path') "
+     "       ELSE 'SELECT * FROM (' || "
+     "         array_to_string(list_transform(list_sort(list_distinct(l)), "
+     "           lambda p: 'SELECT ' || panduck_quote(p) || ' AS filename, * FROM ' || fn || '(' || "
+     "                     panduck_quote(p) || tail || ')'), ' UNION ALL ') || "
+     "         ') ORDER BY filename, element_order' "
+     "  END)[1]"},
+
+    // A VALUE AS SQL TEXT, KEEPING NULL. panduck_quote turns NULL into '', which would change what
+    // a macro that passes the value on does with it. These three keep the NULL, so the one-document
+    // macro sees what the caller wrote. A boolean is cast first: a text that is not one fails in
+    // the cast, and nothing of it reaches the SQL.
+    {DEFAULT_SCHEMA,
+     "panduck_lit",
+     {"x", nullptr},
+     {{nullptr, nullptr}},
+     "CASE WHEN x IS NULL THEN 'NULL::VARCHAR' ELSE panduck_quote(x) END"},
+    {DEFAULT_SCHEMA,
+     "panduck_bool_lit",
+     {"x", nullptr},
+     {{nullptr, nullptr}},
+     "CASE WHEN x IS NULL THEN 'NULL::BOOLEAN' ELSE x::BOOLEAN::VARCHAR END"},
+    // The source of a one-document call, as it resolves: one path as that path, else the list.
+    {DEFAULT_SCHEMA,
+     "panduck_src_lit",
+     {"src", nullptr},
+     {{nullptr, nullptr}},
+     "CASE WHEN src IS NULL THEN 'NULL::VARCHAR' ELSE "
+     "list_transform([panduck_source_list(src)], lambda l: "
+     "  CASE WHEN len(l) = 1 THEN panduck_lit(l[1]) "
+     "       ELSE '[' || array_to_string(list_transform(l, lambda p: panduck_lit(p)), ', ') || ']::VARCHAR[]' END)[1] END"},
 
     // Build the UNION ALL that dispatch runs. One arm per path, joined in list
     // order.
@@ -1759,6 +1826,13 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      "  CASE WHEN p IS NULL "
      "       THEN error('panduck: a multi-document source contains a NULL "
      "path') "
+     "       WHEN panduck_reader_function_for(p) IS NULL "
+     "            AND panduck_format_for(p) IN ('yaml', 'toml') "
+     "       THEN 'SELECT ''block'' AS kind, ''metadata'' AS element_type, content AS content, "
+     "1 AS level, ''' || panduck_format_for(p) || ''' AS encoding, "
+     "MAP {''role'': ''document''} AS attributes, 0 AS element_order' || "
+     "            CASE WHEN with_filename THEN ', ' || panduck_quote(p) || ' AS filename' "
+     "                 ELSE '' END || ' FROM read_text(' || panduck_quote(p) || ')' "
      "       WHEN panduck_reader_function_for(p) IS NULL "
      "       THEN error('panduck: ' || p || ' (' || "
      "coalesce(panduck_format_for(p), 'unknown') || "
@@ -2286,12 +2360,34 @@ ORDER BY b.element_order
 static const std::string DOC_SECTION_SQL = DOC_SECTION_PATH_HEAD + DOC_SECTION_SPAN;
 static const std::string DOC_SECTION_BLOCKS_SQL = DOC_SECTION_BLOCKS_HEAD + DOC_SECTION_SPAN;
 
+//! The one-document macro: what doc_section was before `filename`. doc_section calls it, once for
+//! the default call and once per file for filename := true.
+const DefaultTableMacro DOC_SECTION_ONE_MACRO = {
+    DEFAULT_SCHEMA,
+    "panduck_doc_section_one",
+    {"src", "section", nullptr},
+    {{"format", "'auto'"}, {"match", "'exact'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
+    DOC_SECTION_SQL.c_str()};
+
 const DefaultTableMacro DOC_SECTION_MACRO = {
     DEFAULT_SCHEMA,
     "doc_section",
     {"src", "section", nullptr},
-    {{"format", "'auto'"}, {"match", "'exact'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
-    DOC_SECTION_SQL.c_str()};
+    {{"format", "'auto'"}, {"match", "'exact'"}, {"expand_embedded", "false"}, {"filename", "false"}, {nullptr, nullptr}},
+    R"SQL(
+SELECT * FROM query(
+    CASE WHEN filename IS NULL
+    THEN error('panduck: cannot use NULL as argument for "filename"')
+    WHEN filename
+    THEN panduck_many_sql(src, 'panduck_doc_section_one',
+             ', ' || panduck_lit(section) || ', format := ' || panduck_lit(format) ||
+             ', match := ' || panduck_lit(match) || ', expand_embedded := ' || panduck_bool_lit(expand_embedded))
+    ELSE 'SELECT * FROM panduck_doc_section_one(' || panduck_src_lit(src) || ', ' || panduck_lit(section) ||
+             ', format := ' || panduck_lit(format) || ', match := ' || panduck_lit(match) ||
+             ', expand_embedded := ' || panduck_bool_lit(expand_embedded) || ')'
+    END
+)
+)SQL"};
 
 const DefaultTableMacro DOC_SECTION_BLOCKS_MACRO = {DEFAULT_SCHEMA,
                                                     "doc_section_blocks",
@@ -2441,12 +2537,33 @@ ORDER BY t.element_order
 static const std::string DOC_SEARCH_SECTIONS_SQL = DOC_SEARCH_PATH_HEAD + DOC_SEARCH_SPAN;
 static const std::string DOC_SEARCH_SECTIONS_BLOCKS_SQL = DOC_SEARCH_BLOCKS_HEAD + DOC_SEARCH_SPAN;
 
+//! The one-document macro: what doc_search_sections was before `filename`.
+const DefaultTableMacro DOC_SEARCH_SECTIONS_ONE_MACRO = {
+    DEFAULT_SCHEMA,
+    "panduck_doc_search_sections_one",
+    {"src", "pattern", nullptr},
+    {{"format", "'auto'"}, {"match", "'contains'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
+    DOC_SEARCH_SECTIONS_SQL.c_str()};
+
 const DefaultTableMacro DOC_SEARCH_SECTIONS_MACRO = {
     DEFAULT_SCHEMA,
     "doc_search_sections",
     {"src", "pattern", nullptr},
-    {{"format", "'auto'"}, {"match", "'contains'"}, {"expand_embedded", "false"}, {nullptr, nullptr}},
-    DOC_SEARCH_SECTIONS_SQL.c_str()};
+    {{"format", "'auto'"}, {"match", "'contains'"}, {"expand_embedded", "false"}, {"filename", "false"}, {nullptr, nullptr}},
+    R"SQL(
+SELECT * FROM query(
+    CASE WHEN filename IS NULL
+    THEN error('panduck: cannot use NULL as argument for "filename"')
+    WHEN filename
+    THEN panduck_many_sql(src, 'panduck_doc_search_sections_one',
+             ', ' || panduck_lit(pattern) || ', format := ' || panduck_lit(format) ||
+             ', match := ' || panduck_lit(match) || ', expand_embedded := ' || panduck_bool_lit(expand_embedded))
+    ELSE 'SELECT * FROM panduck_doc_search_sections_one(' || panduck_src_lit(src) || ', ' || panduck_lit(pattern) ||
+             ', format := ' || panduck_lit(format) || ', match := ' || panduck_lit(match) ||
+             ', expand_embedded := ' || panduck_bool_lit(expand_embedded) || ')'
+    END
+)
+)SQL"};
 
 const DefaultTableMacro DOC_SEARCH_SECTIONS_BLOCKS_MACRO = {DEFAULT_SCHEMA,
                                                             "doc_search_sections_blocks",
@@ -3986,8 +4103,9 @@ void RegisterReaderRegistry(ExtensionLoader &loader) {
 	                       "['.custom'])"});
 
 	for (auto *tm :
-	     {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO, &READ_PDF_BLOCKS_IMPL_MACRO,
-	      &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO, &DOC_SEARCH_SECTIONS_MACRO,
+	     {&READ_DOC_MACRO, &READ_TABLE_MACRO, &DOC_TOC_ONE_MACRO, &DOC_TOC_MACRO, &DEPENDENCIES_MACRO, &READ_PDF_BLOCKS_IMPL_MACRO,
+	      &READ_PDF_BLOCKS_MACRO, &DOC_SECTION_ONE_MACRO, &DOC_SECTION_MACRO, &DOC_CONTAINER_MACRO,
+	      &DOC_SEARCH_SECTIONS_ONE_MACRO, &DOC_SEARCH_SECTIONS_MACRO,
 	      &DOC_SECTION_BLOCKS_MACRO, &DOC_SEARCH_SECTIONS_BLOCKS_MACRO, &DOC_READER_MACRO, &DOC_READER_BLOCKS_MACRO,
 	      &DOC_LINKS_MACRO, &DOC_IMAGES_MACRO, &DOC_CODE_BLOCKS_MACRO, &DOC_METADATA_MACRO, &DOC_STATS_MACRO}) {
 		auto info = DefaultTableFunctionGenerator::CreateTableMacroInfo(*tm);

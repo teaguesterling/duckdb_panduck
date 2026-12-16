@@ -190,7 +190,7 @@ carries a `#fragment` that resolution would drop.
 
 An `<img>` outside a paragraph, as in `<figure><img><figcaption>`, is an `image` row of its
 own with the alt text as `content` and the archive member as `attributes['src']`, in document
-order and before the figure's caption. An SVG `<image>` is not read.
+order. An SVG `<image>` is not read.
 
 A code block's `content` is the full text of its `<pre>`, including text inside `<code>` and
 highlighting `<span>` elements. `attributes['language']` comes from the class of the `<pre>` or
@@ -202,6 +202,14 @@ language gives no key.
     subdirectory climbs out with `../`. pandoc concatenates without normalising and fails
     outright: `No entry on path: OEBPS/pkg/../text/ch1.xhtml`. This is why
     `spine_order.epub` is a panduck-only unit fixture rather than a differential one.
+
+!!! note "A chapter that nests elements more than 128 levels deep is refused"
+    The reader walks a chapter's elements with recursion, and a chapter with tens of
+    thousands of nested elements used to overflow the stack and end the process. Now a
+    walk that builds rows stops at 128 levels and raises an error that names the chapter,
+    the file and the limit, so no text is dropped in silence. Real books nest tens of levels.
+    The text of a code block is collected in a loop and has no limit.
+    `test/fixtures/epub_deep_*.epub` carry one nested shape each.
 
 !!! note "A chapter with bad XML degrades, the book does not fail"
     EPUB 2 books often carry HTML habits in their chapters: `<br>`, `&nbsp;`, a bare `&`,

@@ -1,0 +1,40 @@
+# name: test/sql/epub_code_figures.test
+# description: read_epub_blocks() code text, code language and images outside a text block
+# group: [sql]
+
+#
+# WHY THESE MATTER. doc_code_blocks and doc_images list what a document holds. For EPUB they
+# listed too little, because the reader dropped the text of a highlighted listing and every
+# image that sat outside a paragraph. pandoc's EPUB writes a fenced block as
+# <pre><code><span>..</span></code></pre>, with the text in the spans, so a consumer that
+# asks "what code does this book quote" got NULL.
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# R1. A code block's text is the full text of its element, spans and all, with its line
+# breaks. A <pre> with plain text keeps working as before.
+# ---------------------------------------------------------------------------
+query T
+SELECT replace(content, chr(10), '|')
+FROM read_epub_blocks('test/fixtures/epub_code_figures.epub')
+WHERE element_type = 'code' ORDER BY element_order;
+----
+def f():|    return 1
+int x;
+fn main() {}|// end
+SELECT 1;
+plain code
+no language here
+sourceCode alone
+old style|  kept
+mixed bold text|after break
+
+# Text outside code does not change: the paragraph and heading rows keep their text.
+query T
+SELECT content FROM read_epub_blocks('test/fixtures/epub_code_figures.epub')
+WHERE element_type IN ('heading', 'paragraph') AND content ILIKE '%code%' ORDER BY element_order;
+----
+Code
+Before the code.
+After the code.

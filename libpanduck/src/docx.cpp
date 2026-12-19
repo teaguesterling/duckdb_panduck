@@ -525,6 +525,9 @@ std::vector<DocxBlock> ParseDocxFile(ByteSource &source, ContainerStatus &status
 			//! than one derived from character formatting.
 			std::string special_type;
 			std::map<std::string, std::string> attrs;
+			//! An image's alt text. Not `text`: that is summed into the paragraph's
+			//! own text, and an image's description is not the paragraph's words.
+			std::string alt;
 		};
 		std::vector<Run> runs;
 		bool any_format = false;
@@ -587,6 +590,14 @@ std::vector<DocxBlock> ParseDocxFile(ByteSource &source, ContainerStatus &status
 				img.special_type = DuckBlockVocabulary::INLINE_IMAGE;
 				if (rit != rels.end()) {
 					img.attrs["src"] = rit->second;
+				}
+				// ALT TEXT AND TITLE. Both sit on <wp:docPr descr= title=>, beside the
+				// <a:blip>. An empty string is no text, so it adds nothing to the row.
+				auto doc_pr = run.select_node(".//wp:docPr").node();
+				img.alt = doc_pr.attribute("descr").value();
+				std::string title = doc_pr.attribute("title").value();
+				if (!title.empty()) {
+					img.attrs["title"] = title;
 				}
 				// An image forces the paragraph to emit INLINES rather than flatten, or
 				// the image is dropped in favour of the surrounding text.
@@ -822,8 +833,8 @@ std::vector<DocxBlock> ParseDocxFile(ByteSource &source, ContainerStatus &status
 			block.content = trimmed;
 		} else {
 			for (auto &r : runs) {
-				block.inlines.push_back(
-				    DocxInline {r.special_type.empty() ? r.fmt.ElementType() : r.special_type, r.text, r.attrs});
+				block.inlines.push_back(DocxInline {r.special_type.empty() ? r.fmt.ElementType() : r.special_type,
+				                                    r.alt.empty() ? r.text : r.alt, r.attrs});
 			}
 		}
 		blocks.push_back(std::move(block));

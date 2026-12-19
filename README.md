@@ -14,6 +14,7 @@ SELECT * FROM read_panduck_doc('report.docx');   -- any document -> duck_blocks
 SELECT * FROM read_panduck_doc('docs/*.md', filename := true);  -- a whole corpus
 SELECT * FROM read_panduck_table('data.parquet'); -- any data file -> rows
 SELECT * FROM doc_toc('report.docx');             -- table of contents, by path
+SELECT * FROM doc_toc('docs/*.md', filename := true);  -- ...of many files; also doc_section and doc_search_sections
 SELECT * FROM doc_section('report.docx', 'Methods');  -- one section, as duck_blocks
 SELECT * FROM doc_section('report.docx', 'Meth', match := 'contains');  -- ...by fragment
 SELECT * FROM doc_section('report.docx', 'Meth*ds', match := 'glob');  -- ...by duckeye's glob
@@ -71,7 +72,7 @@ SELECT * FROM panduck_dependencies();
 --  extension         required_for          installed  loaded
 --  pdf               pdf                   false      false
 --  webbed            html                  true       true
---  duck_block_utils  doc_toc, doc_render   true       false
+--  duck_block_utils  doc_render, doc_sections, doc_toc   true       false
 --  ...
 ```
 
@@ -328,6 +329,16 @@ SELECT * FROM panduck_table_read(getvariable('t'));
   at most max(1,000,000, cells present) cells, else the bind fails.
 - **The argument must be a constant** (a literal, `getvariable()`, a prepared
   parameter): the bind step reads it to decide the columns. A subquery is rejected.
+
+`panduck_table_cells(content)` gives the text of every header and row cell of a table block,
+one cell per line, so a word count reads the cells and not the JSON (`doc_stats` uses it).
+`NULL` gives `NULL`, and content that is not a table (malformed text, other JSON) is returned
+as it is. Nothing throws.
+
+```sql
+SELECT panduck_table_cells('{"headers":["a","b"],"rows":[["c d","e"]]}');
+--  'a' || chr(10) || 'b' || chr(10) || 'c d' || chr(10) || 'e' || chr(10)
+```
 
 ## Formats
 

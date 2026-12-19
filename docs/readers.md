@@ -95,7 +95,8 @@ still resolves.
 
 **Reads:** tables (`w:tbl`, header rows from `w:tblHeader`), lists (`w:numPr`, with the
 type resolved through `numbering.xml` — `numId` 0 means *no* numbering, not "list zero"),
-images (`a:blip r:embed` resolved through the relationships part), footnotes, and
+images (`a:blip r:embed` resolved through the relationships part; the alt text is the row's
+`content` and the title is `attributes['title']`, both from `wp:docPr`), footnotes, and
 blockquotes. Tables were not flattened before they were read — they were **dropped**: the
 reader walked only the paragraph elements, and a table is their sibling.
 

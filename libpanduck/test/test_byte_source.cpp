@@ -5,10 +5,13 @@
 // slurp's stream and iterator, std::string.
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
+#include <vector>
 
 // THE FIRST STANDALONE TEST WITH A DATA DEPENDENCY (issue #120, step 1).
 //
@@ -253,6 +256,189 @@ void CheckReadsAreBuffered() {
 	                                  " ByteSource reads; over httpfs each is one GET");
 }
 
+//! A STORED ZIP BUILT IN MEMORY, so a test can have a directory of any size without a
+//! binary fixture in the repository. Members are stored (method 0) with a real CRC,
+//! because minizip-ng checks it when a member is closed. At most 65,535 members: the
+//! end record here has no ZIP64 part.
+uint32_t Crc32(const std::string &data) {
+	uint32_t crc = 0xFFFFFFFFu;
+	for (size_t i = 0; i < data.size(); i++) {
+		crc ^= static_cast<unsigned char>(data[i]);
+		for (int bit = 0; bit < 8; bit++) {
+			crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+		}
+	}
+	return ~crc;
+}
+
+void PutLe(std::string &out, uint32_t value, int bytes) {
+	for (int i = 0; i < bytes; i++) {
+		out.push_back(static_cast<char>((value >> (8 * i)) & 0xFF));
+	}
+}
+
+std::string BuildStoredZip(const std::vector<std::pair<std::string, std::string>> &members) {
+	std::string body, directory;
+	for (size_t i = 0; i < members.size(); i++) {
+		const std::string &name = members[i].first;
+		const std::string &data = members[i].second;
+		const uint32_t crc = Crc32(data);
+		const uint32_t offset = static_cast<uint32_t>(body.size());
+		PutLe(body, 0x04034b50u, 4);
+		PutLe(body, 20, 2);
+		PutLe(body, 0, 2);
+		PutLe(body, 0, 2); // stored
+		PutLe(body, 0, 2);
+		PutLe(body, 33, 2); // 1980-01-01
+		PutLe(body, crc, 4);
+		PutLe(body, static_cast<uint32_t>(data.size()), 4);
+		PutLe(body, static_cast<uint32_t>(data.size()), 4);
+		PutLe(body, static_cast<uint32_t>(name.size()), 2);
+		PutLe(body, 0, 2);
+		body += name;
+		body += data;
+		PutLe(directory, 0x02014b50u, 4);
+		PutLe(directory, 20, 2);
+		PutLe(directory, 20, 2);
+		PutLe(directory, 0, 2);
+		PutLe(directory, 0, 2); // stored
+		PutLe(directory, 0, 2);
+		PutLe(directory, 33, 2);
+		PutLe(directory, crc, 4);
+		PutLe(directory, static_cast<uint32_t>(data.size()), 4);
+		PutLe(directory, static_cast<uint32_t>(data.size()), 4);
+		PutLe(directory, static_cast<uint32_t>(name.size()), 2);
+		PutLe(directory, 0, 2);
+		PutLe(directory, 0, 2);
+		PutLe(directory, 0, 2);
+		PutLe(directory, 0, 2);
+		PutLe(directory, 0, 4);
+		PutLe(directory, offset, 4);
+		directory += name;
+	}
+	std::string out = body;
+	const uint32_t directory_start = static_cast<uint32_t>(out.size());
+	out += directory;
+	PutLe(out, 0x06054b50u, 4);
+	PutLe(out, 0, 2);
+	PutLe(out, 0, 2);
+	PutLe(out, static_cast<uint32_t>(members.size()), 2);
+	PutLe(out, static_cast<uint32_t>(members.size()), 2);
+	PutLe(out, static_cast<uint32_t>(directory.size()), 4);
+	PutLe(out, directory_start, 4);
+	PutLe(out, 0, 2);
+	return out;
+}
+
+//! A MEMBER IS FOUND BY NAME, and the rules for "by name" are minizip-ng's, which the
+//! container's index must keep: case does not matter, `\` and `/` are the same
+//! separator, and when two members have the same name the FIRST in the directory wins.
+//! A name that is not there is absent, not an error. These checks pass with and
+//! without the index; they pin what the index must not change.
+void CheckLookupRules() {
+	std::vector<std::pair<std::string, std::string>> members;
+	members.push_back(std::make_pair(std::string("dir/Item.xml"), std::string("first")));
+	members.push_back(std::make_pair(std::string("dir/item.XML"), std::string("second")));
+	members.push_back(std::make_pair(std::string("back\\slash\\a.xml"), std::string("slashes")));
+	members.push_back(std::make_pair(std::string("Plain.txt"), std::string("plain")));
+	const std::string bytes = BuildStoredZip(members);
+	::panduck::MemorySource source(bytes, "lookup-rules");
+	::panduck::ZipContainer zip(source);
+	CHECK(zip.IsOpen());
+	std::string out;
+	CHECK(zip.Read("DIR/ITEM.xml", out));
+	CHECK_EQ(out, std::string("first"));
+	CHECK(zip.Read("dir/item.xml", out));
+	CHECK_EQ(out, std::string("first"));
+	CHECK(zip.Read("back/slash/a.xml", out));
+	CHECK_EQ(out, std::string("slashes"));
+	CHECK(zip.Read("BACK\\SLASH\\A.XML", out));
+	CHECK_EQ(out, std::string("slashes"));
+	CHECK(zip.Read("plain.TXT", out));
+	CHECK_EQ(out, std::string("plain"));
+	// Same member twice in a row, and after a miss: the order of calls changes nothing.
+	CHECK(!zip.Read("plain.tx", out));
+	CHECK(!zip.Read("plain.txt2", out));
+	CHECK(!zip.Read("lain.txt", out));
+	CHECK(zip.Read("Plain.txt", out));
+	CHECK_EQ(out, std::string("plain"));
+	CHECK(zip.Read("Plain.txt", out));
+	CHECK_EQ(out, std::string("plain"));
+}
+
+//! A READ MUST NOT WALK THE WHOLE DIRECTORY. An EPUB reads one member per chapter, and
+//! minizip-ng finds a member by walking the central directory from the start, so a
+//! book with C chapters and M members costs C x M header parses (profile in the
+//! commit message). The count here is ByteSource reads, not time: the container reads
+//! through a 1 MiB block, so a directory of 16 MiB costs about 16 block reads for every
+//! walk and about two for a read by position. 65,000 members is the most one
+//! end record can hold. Reading members at the END, 40 times, is the worst case for a walk.
+//! The bound is the intent, not a snapshot: one walk to build the index, then a few
+//! reads per member, never a walk each time.
+void CheckLookupDoesNotWalkTheDirectory() {
+	std::vector<std::pair<std::string, std::string>> members;
+	for (int i = 0; i < 64996; i++) {
+		char number[16];
+		snprintf(number, sizeof(number), "%06d.txt", i);
+		members.push_back(std::make_pair("pad/" + std::string(190, 'p') + number, std::string("x")));
+	}
+	// Four members at the end, read in turn: minizip-ng skips the walk when a read asks for
+	// the member it is already on, so reading ONE member again and again hides the cost.
+	for (int i = 0; i < 4; i++) {
+		members.push_back(std::make_pair("tail/Last" + std::to_string(i) + ".xml", "last" + std::to_string(i)));
+	}
+	const std::string bytes = BuildStoredZip(members);
+	CountingSource source(bytes);
+	::panduck::ZipContainer zip(source);
+	CHECK(zip.IsOpen());
+	const size_t after_open = source.calls;
+	const int reads = 40;
+	for (int i = 0; i < reads; i++) {
+		std::string out;
+		CHECK(zip.Read(("tail/last" + std::to_string(i % 4) + ".xml").c_str(), out));
+		CHECK_EQ(out, "last" + std::to_string(i % 4));
+	}
+	// A name that is not there is answered by the index: no read, no fallback walk.
+	const size_t before_misses = source.calls;
+	for (int i = 0; i < reads; i++) {
+		std::string out;
+		CHECK(!zip.Read(("tail/missing" + std::to_string(i) + ".xml").c_str(), out));
+	}
+	CHECK_EQ(source.calls, before_misses);
+	const size_t used = before_misses - after_open;
+	CHECK_MSG(used <= 200, std::to_string(reads) + " reads of members at the end of a 65,000-member archive took " +
+	                           std::to_string(used) + " ByteSource reads; a walk per read costs about 16 each");
+}
+
+//! A TRUNCATED ARCHIVE THE LIBRARY CAN RECOVER MUST STILL GIVE UP ITS MEMBERS. With the end
+//! record cut off, minizip-ng rebuilds the directory from the local headers, and its
+//! mz_zip_goto_entry then refuses positions the rebuilt directory reaches (it keeps the
+//! size of the directory it failed to read). The index holds those positions, so a
+//! read by position lost members that minizip-ng's own name lookup finds. An
+//! interrupted EPUB or docx download is this case. The last member of three is the
+//! one that fails. (Reading another member after a recovered read returns the wrong
+//! member in minizip-ng itself, base included; the container keeps that, not fixes it.)
+void CheckRecoveredArchiveReadsAllMembers() {
+	std::vector<std::pair<std::string, std::string>> members;
+	members.push_back(std::make_pair(std::string("one.xml"), std::string(300, '1')));
+	members.push_back(std::make_pair(std::string("two.xml"), std::string(300, '2')));
+	members.push_back(std::make_pair(std::string("three.xml"), std::string(300, '3')));
+	const std::string whole = BuildStoredZip(members);
+	// Cut inside the end record (22 bytes), and cut inside the central directory.
+	const size_t directory_start = 3 * (30 + 300) + 7 + 7 + 9;
+	const size_t cuts[] = {whole.size() - 22, directory_start + 100};
+	for (size_t c = 0; c < sizeof(cuts) / sizeof(cuts[0]); c++) {
+		const std::string bytes = whole.substr(0, cuts[c]);
+		::panduck::MemorySource source(bytes, "truncated");
+		::panduck::ZipContainer zip(source);
+		const std::string label = "cut at " + std::to_string(cuts[c]);
+		CHECK_MSG(zip.IsOpen(), label + " -- not opened");
+		std::string out;
+		CHECK_MSG(zip.Read("three.xml", out), label + " -- last member lost");
+		CHECK_EQ(out, std::string(300, '3'));
+	}
+}
+
 } // namespace
 
 void RunByteSourceTests() {
@@ -295,6 +481,9 @@ void RunByteSourceTests() {
 	}
 
 	CheckReadsAreBuffered();
+	CheckLookupRules();
+	CheckLookupDoesNotWalkTheDirectory();
+	CheckRecoveredArchiveReadsAllMembers();
 }
 
 } // namespace panduck_test

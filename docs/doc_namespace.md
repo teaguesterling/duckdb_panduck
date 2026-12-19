@@ -10,7 +10,7 @@ SELECT level, title, indent FROM doc_toc('report.docx');
 SELECT doc_render('report.docx', 'md');
 ```
 
-## `doc_toc(src, format := 'auto')`
+## `doc_toc(src, format := 'auto', filename := false)`
 
 Returns `level, title, id, indent, element_order` — the same table
 `duck_blocks_toc(panduck_read_blocks(src))` produces, which the suite asserts directly rather
@@ -25,6 +25,33 @@ doc_toc('sample.rtf')   ->  identical
 ```
 
 Two formats, two readers, two different heading mechanisms, one vocabulary, one answer.
+
+**Many files: `filename := true`.** The source may then be a path, a glob or a list. `filename` is
+the first column, each file is read once (a path listed twice is one file), and rows are sorted by
+`filename`, then in the order of a one-file call. `element_order` and the ids are per file. With
+the default `filename := false` the call and its refusal of several documents are as before. The
+same holds for `doc_section` and `doc_search_sections` below. `NULL` for `filename` is refused by
+name, and a `NULL` element in a list fails with "a multi-document source contains a NULL path".
+
+An explicit `format` other than `'auto'` is refused by name when the source resolves to two or more
+different files, because each file in a many-file call is read by its extension. Make one call per
+file, or leave `format` out. One file keeps `format`, also in a one-element list.
+
+```sql
+SELECT filename, level, title, id
+FROM doc_toc(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'], filename := true);
+```
+
+| filename | level | title | id |
+|---|--:|---|---|
+| test/fixtures/code_section.tex | 1 | Plain | plain |
+| test/fixtures/code_section.tex | 2 | The bold title | the-bold-title |
+| test/fixtures/code_section.tex | 3 | A link and code here | a-link-and-code-here |
+| test/fixtures/sections_cases.tex | 1 | Alpha | alpha |
+| test/fixtures/sections_cases.tex | 3 | Skipped | skipped |
+| test/fixtures/sections_cases.tex | 1 | Alpha | alpha |
+| test/fixtures/sections_cases.tex | 1 | The bold and link and code | the-bold-and-link-and-code |
+| test/fixtures/sections_cases.tex | 1 | Last | last |
 
 ## `doc_render(src, output_format, format := 'auto')`
 
@@ -67,7 +94,7 @@ remains available directly:
 SELECT duck_blocks_toc(panduck_read_blocks('report.docx'));
 ```
 
-## `doc_section(src, section, format := 'auto', match := 'exact')`
+## `doc_section(src, section, format := 'auto', match := 'exact', filename := false)`
 
 The blocks under one heading, still as `duck_blocks`. Matches a heading by its **text or
 its `id`** — a heading's text is what a person names, its `id` is what a link names, and
@@ -81,6 +108,23 @@ SELECT * FROM doc_section('page.html', 'methods');   -- by id
 The boundary is **the next heading at the same level or higher**, not the next heading — a
 section contains its subsections, which is what makes `doc_section('Chapter 2')` mean what
 a reader expects. A section that is not present returns no rows rather than an error.
+
+With `filename := true` the source may be a path, a glob or a list, `filename` is the first column,
+and each file is cut on its own: the section of one file never runs into the next. A file with no
+such section gives no rows.
+
+```sql
+SELECT filename, element_order, element_type, content
+FROM doc_section(['test/fixtures/sections_cases.tex', 'test/fixtures/code_section.tex'],
+                 'link', match := 'contains', filename := true);
+```
+
+| filename | element_order | element_type | content |
+|---|--:|---|---|
+| test/fixtures/code_section.tex | 4 | heading | A link and code here |
+| test/fixtures/code_section.tex | 5 | paragraph | more |
+| test/fixtures/sections_cases.tex | 7 | heading | The bold and link and code |
+| test/fixtures/sections_cases.tex | 8 | paragraph | Fmt text. |
 
 ### `match := 'contains'` — when the caller has a fragment, not a title
 
@@ -124,8 +168,9 @@ Three consequences worth knowing:
 > --  read_panduck_doc(src, filename := true) for multiple documents
 > ```
 >
-> The multi-document path is `read_panduck_doc(…, filename := true)`, which keeps
-> provenance.
+> The multi-document path is `filename := true` on `doc_section` and `doc_search_sections`
+> (below), or `read_panduck_doc(…, filename := true)`, which keeps provenance. `doc_container`
+> has no `filename` yet.
 >
 > **The test is how many documents the source resolves to, not what shape it is written
 > in.** A glob matching exactly one file, a one-element list, and a plain path are all one
@@ -290,7 +335,7 @@ Two details worth knowing:
   starts at 0 still starts at 0. Normalising here would silently rewrite one reader's
   numbering to match another's.
 
-## `doc_search_sections(src, pattern, format := 'auto', match := 'contains')`
+## `doc_search_sections(src, pattern, format := 'auto', match := 'contains', filename := false)`
 
 **Find the section by its content**, where `doc_section` finds it by its heading. The
 difference is the bound:
@@ -456,7 +501,11 @@ FROM doc_code_blocks('test/fixtures/constructs.rst');
   or inline code in it): where a reader gives such a heading no content (html does), the
   title is the words of the inline rows under it.
 - A document with nothing to list gives no rows. A missing file, a glob with no match and a
-  pdf, yaml or toml file in a many-file call fail, as for `read_panduck_doc`.
+  pdf file in a many-file call fail, as for `read_panduck_doc`. A yaml or toml file is one
+  `metadata` block, as in a one-file call.
+- The same rule for `format` holds for these functions and for `doc_metadata`, `doc_stats` and
+  `doc_sections`: an explicit `format` other than `'auto'` fails by name when the source resolves to
+  two or more different files (each file is read by its extension); one file keeps it.
 
 ## `doc_metadata(src)` and `doc_stats(src)`
 
@@ -649,6 +698,11 @@ SELECT count(*) FROM read_panduck_doc(['test/fixtures/constructs.docx',
 
 A glob is sorted before the arms are built, so the result is deterministic across runs and
 platforms rather than inheriting the filesystem's enumeration order.
+
+**yaml and toml files may be in the list or glob.** Each is one `metadata` block with
+`element_order` 0 and the encoding `yaml` or `toml`, as in a one-file call. `pdf` is still
+refused by name ("cannot be read in a multi-document call yet"): `pages` has no rule for several
+files.
 
 ### `filename := true` — off by default, for every source form
 

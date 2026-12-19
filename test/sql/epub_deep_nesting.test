@@ -5,10 +5,12 @@
 #
 # WHY THIS MATTERS. The reader walks a chapter's elements with recursion. A chapter with about
 # 50 000 nested elements overflowed the stack and killed the whole process (SIGSEGV), a query
-# that held other work with it. A reader that builds rows now stops at 128 levels and says
+# that held other work with it. A reader that builds rows now stops at 128 elements and says
 # which file and chapter it stopped in, because dropping the rest in silence would lose text.
 # A walk that only collects text, a code block's, has no such limit: it is a loop.
 #
+# The unit is an element: <ul><li> counts 2. The fixtures that are refused live in
+# test/fixtures/malformed/, so the checks that read every fixture skip them.
 # The fixtures are made by test/fixtures/make_epub_deep_epub.py. Before this limit existed,
 # each `statement error` below ended the test process.
 
@@ -16,45 +18,45 @@ require panduck
 
 # A <p> shape nested 50 000 deep is refused, with the file, the chapter and the limit.
 statement error
-SELECT count(*) FROM read_epub_blocks('test/fixtures/epub_deep_p.epub');
+SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed/epub_deep_p.epub');
 ----
-OEBPS/deep.xhtml in test/fixtures/epub_deep_p.epub nests elements more than 128 levels deep
+OEBPS/deep.xhtml in test/fixtures/malformed/epub_deep_p.epub nests more than 128 elements deep
 
 # A <div> shape nested 50 000 deep is refused, with the file, the chapter and the limit.
 statement error
-SELECT count(*) FROM read_epub_blocks('test/fixtures/epub_deep_div.epub');
+SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed/epub_deep_div.epub');
 ----
-OEBPS/deep.xhtml in test/fixtures/epub_deep_div.epub nests elements more than 128 levels deep
+OEBPS/deep.xhtml in test/fixtures/malformed/epub_deep_div.epub nests more than 128 elements deep
 
 # A <list> shape nested 50 000 deep is refused, with the file, the chapter and the limit.
 statement error
-SELECT count(*) FROM read_epub_blocks('test/fixtures/epub_deep_list.epub');
+SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed/epub_deep_list.epub');
 ----
-OEBPS/deep.xhtml in test/fixtures/epub_deep_list.epub nests elements more than 128 levels deep
+OEBPS/deep.xhtml in test/fixtures/malformed/epub_deep_list.epub nests more than 128 elements deep
 
 # A <blockquote> shape nested 50 000 deep is refused, with the file, the chapter and the limit.
 statement error
-SELECT count(*) FROM read_epub_blocks('test/fixtures/epub_deep_blockquote.epub');
+SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed/epub_deep_blockquote.epub');
 ----
-OEBPS/deep.xhtml in test/fixtures/epub_deep_blockquote.epub nests elements more than 128 levels deep
+OEBPS/deep.xhtml in test/fixtures/malformed/epub_deep_blockquote.epub nests more than 128 elements deep
 
 # A <table> shape nested 50 000 deep is refused, with the file, the chapter and the limit.
 statement error
-SELECT count(*) FROM read_epub_blocks('test/fixtures/epub_deep_table.epub');
+SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed/epub_deep_table.epub');
 ----
-OEBPS/deep.xhtml in test/fixtures/epub_deep_table.epub nests elements more than 128 levels deep
+OEBPS/deep.xhtml in test/fixtures/malformed/epub_deep_table.epub nests more than 128 elements deep
 
 # A <nav> shape nested 50 000 deep is refused, with the file, the chapter and the limit.
 statement error
-SELECT count(*) FROM read_epub_blocks('test/fixtures/epub_deep_nav.epub');
+SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed/epub_deep_nav.epub');
 ----
-OEBPS/deep.xhtml in test/fixtures/epub_deep_nav.epub nests elements more than 128 levels deep
+OEBPS/deep.xhtml in test/fixtures/malformed/epub_deep_nav.epub nests more than 128 elements deep
 
 # The same through read_panduck_doc.
 statement error
-SELECT count(*) FROM read_panduck_doc('test/fixtures/epub_deep_p.epub');
+SELECT count(*) FROM read_panduck_doc('test/fixtures/malformed/epub_deep_p.epub');
 ----
-nests elements more than 128 levels deep
+nests more than 128 elements deep
 
 # A code block keeps all of its text, however deep the spans inside it nest.
 query II
@@ -76,3 +78,16 @@ SELECT string_agg(content, '|' ORDER BY element_order) FROM read_epub_blocks('te
 WHERE content IN ('deep text', 'deep item', 'deep code');
 ----
 deep text|deep code|deep text|deep item|deep text
+
+# The limit itself: 128 nested elements are read, 129 are refused. A change of the limit
+# in either direction fails one of these two.
+query I
+SELECT string_agg(content, '|') FROM read_epub_blocks('test/fixtures/epub_deep_div_128.epub')
+WHERE content = 'edge text';
+----
+edge text
+
+statement error
+SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed/epub_deep_div_129.epub');
+----
+nests more than 128 elements deep

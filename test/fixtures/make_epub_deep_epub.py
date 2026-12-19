@@ -7,6 +7,8 @@ chapter that nests one shape 50 000 deep (the `ok` file nests every shape 40 dee
 long real book might):
 
   p, div, list, blockquote, table, nav   rows are built: the reader refuses, with an error
+                                         (written to malformed/, which the all-fixtures checks skip)
+  div_128, div_129                       the limit itself: 128 nested elements read, 129 are refused
   pre                                    text is only collected: the reader keeps all of it
   ncx                                    a deep toc.ncx that no reader walks
 
@@ -19,6 +21,8 @@ from pathlib import Path
 
 DEEP = 50000
 OK_DEPTH = 40
+LIMIT = 128  # MAX_NESTING in libpanduck/src/epub.cpp: elements, not levels of a list or table
+REFUSED = ("p", "div", "list", "blockquote", "table", "nav")
 
 CONTAINER = """<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -97,9 +101,21 @@ def write(path, name, body, ncx=""):
 def main():
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent
     out.mkdir(parents=True, exist_ok=True)
+    # A fixture the reader refuses by design goes in malformed/: the checks that read every
+    # fixture in test/fixtures/ do not look there (see malformed/README.md).
+    bad = out / "malformed"
+    bad.mkdir(exist_ok=True)
     for name, body in shapes(DEEP).items():
-        write(out / f"epub_deep_{name}.epub", name, body)
-        print(f"wrote epub_deep_{name}.epub")
+        if name in REFUSED:
+            write(bad / f"epub_deep_{name}.epub", name, body)
+            print(f"wrote malformed/epub_deep_{name}.epub")
+        else:
+            write(out / f"epub_deep_{name}.epub", name, body)
+            print(f"wrote epub_deep_{name}.epub")
+    # the limit: a change of MAX_NESTING in either direction fails test/sql/epub_deep_nesting.test
+    write(out / "epub_deep_div_128.epub", "div_128", nest("<div>", "</div>", LIMIT, "edge text"))
+    write(bad / "epub_deep_div_129.epub", "div_129", nest("<div>", "</div>", LIMIT + 1, "edge text"))
+    print("wrote epub_deep_div_128.epub, malformed/epub_deep_div_129.epub")
     ncx = nest(
         '<navPoint id="n"><navLabel><text>t</text></navLabel><content src="deep.xhtml"/>', "</navPoint>", DEEP, ""
     )

@@ -11,6 +11,8 @@ into a check that expects to read it successfully.
 | `notzip.odt` | plain text with a `.odt` name | `IO Error` naming the reader |
 | `badxml.docx` | valid ZIP, unclosed XML inside | `Invalid Input Error` naming the part |
 | `unbalanced.rtf` | unclosed group, no trailing brace | degrades — RTF never throws |
+| `epub_deep_{p,div,list,blockquote,table,nav}.epub` | one shape nested 50 000 elements deep (`make_epub_deep_epub.py`) | `Invalid Input Error`: nests more than 128 elements deep |
+| `epub_deep_div_129.epub` | 129 nested `<div>`, one past the limit | the same error (`epub_deep_div_128.epub`, one fewer, is in `test/fixtures/` and reads) |
 
 The RTF row is the one worth stating: that reader documents "never throws on malformed
 input -- unbalanced groups and unknown control words are tolerated", so its correct

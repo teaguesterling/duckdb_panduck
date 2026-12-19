@@ -203,13 +203,14 @@ language gives no key.
     outright: `No entry on path: OEBPS/pkg/../text/ch1.xhtml`. This is why
     `spine_order.epub` is a panduck-only unit fixture rather than a differential one.
 
-!!! note "A chapter that nests elements more than 128 levels deep is refused"
+!!! note "A chapter that nests more than 128 elements deep is refused"
     The reader walks a chapter's elements with recursion, and a chapter with tens of
     thousands of nested elements used to overflow the stack and end the process. Now a
-    walk that builds rows stops at 128 levels and raises an error that names the chapter,
+    walk that builds rows stops at 128 nested elements and raises an error that names the chapter,
     the file and the limit, so no text is dropped in silence. Real books nest tens of levels.
     The text of a code block is collected in a loop and has no limit.
-    `test/fixtures/epub_deep_*.epub` carry one nested shape each.
+    The unit is an element: `<ul><li>` counts 2.
+    `test/fixtures/epub_deep_*.epub` and `test/fixtures/malformed/epub_deep_*.epub` carry one nested shape each.
 
 !!! note "A chapter with bad XML degrades, the book does not fail"
     EPUB 2 books often carry HTML habits in their chapters: `<br>`, `&nbsp;`, a bare `&`,

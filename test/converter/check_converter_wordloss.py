@@ -107,6 +107,11 @@ def corpus(tmp):
         if ext not in FMT or not p.is_file():
             continue
         rel = str(p.relative_to(ROOT))
+        if "malformed" in p.parts:
+            # Refused by design (test/fixtures/malformed/README.md): a file 50 000 deep reads in
+            # pandoc, but its AST is deeper than panduck's converter, or Python's json, will go.
+            refused.append((rel, ["deliberately malformed or too deep"]))
+            continue
         r = subprocess.run(["pandoc", "-f", FMT[ext], "-t", "json", str(p)], capture_output=True)
         if r.returncode != 0:
             refused.append((rel, r.stderr.decode(errors="replace").strip().splitlines()[:1]))

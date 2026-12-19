@@ -34,7 +34,7 @@ void RaiseContainerStatus(const ::panduck::ContainerStatus &status, const char *
 		                            "'%s' that is not in the archive",
 		                            reader_name, path, status.member);
 	case ::panduck::ContainerStatus::NESTING_TOO_DEEP:
-		throw InvalidInputException("%s: %s in %s nests elements more than %s levels deep, which panduck does not read",
+		throw InvalidInputException("%s: %s in %s nests more than %s elements deep, which panduck does not read",
 		                            reader_name, status.member, path, status.detail);
 	case ::panduck::ContainerStatus::OK:
 	default:

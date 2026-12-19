@@ -388,6 +388,15 @@ void AppendRun(std::vector<Run> &runs, const RunFormat &fmt, const std::string &
 	runs.push_back(Run {fmt, text, href, src});
 }
 
+//! The `src` of an <img>, resolved against the content document unless it is a URL or a data URI.
+std::string ImageSrc(const pugi::xml_node &img, const std::string &base_dir) {
+	std::string src = img.attribute("src").value();
+	if (src.find("://") == std::string::npos && src.compare(0, 5, "data:") != 0) {
+		src = ResolvePath(base_dir, src);
+	}
+	return src;
+}
+
 void CollectRuns(const pugi::xml_node &node, const RunFormat &inherited, const std::string &href, const CssRules &rules,
                  const std::string &base_dir, std::vector<Run> &runs) {
 	for (auto child : node.children()) {
@@ -417,11 +426,7 @@ void CollectRuns(const pugi::xml_node &node, const RunFormat &inherited, const s
 			// deliberately NOT resolved: a link may point outside the book and
 			// carries a #fragment that resolution would drop, so it is reported
 			// exactly as authored.
-			std::string src = child.attribute("src").value();
-			if (src.find("://") == std::string::npos && src.compare(0, 5, "data:") != 0) {
-				src = ResolvePath(base_dir, src);
-			}
-			runs.push_back(Run {inherited, child.attribute("alt").value(), std::string(), src});
+			runs.push_back(Run {inherited, child.attribute("alt").value(), std::string(), ImageSrc(child, base_dir)});
 			continue;
 		}
 		std::string child_href = href;
@@ -573,6 +578,55 @@ void EmitBlock(const pugi::xml_node &node, const std::string &element_type, int 
 	out.push_back(std::move(block));
 }
 
+//! The language a class attribute names, as written, or "". `language-xxx` is HTML5's form.
+//! `sourceCode xxx` is pandoc's: the first token that is not one of pandoc's own markers.
+//! A class with neither (`highlight`, `sourceCode` alone) names no language.
+std::string LanguageFromClass(const std::string &classes) {
+	std::vector<std::string> tokens;
+	size_t start = 0;
+	while (start < classes.size()) {
+		auto begin = classes.find_first_not_of(" \t\n\r", start);
+		if (begin == std::string::npos) {
+			break;
+		}
+		auto end = classes.find_first_of(" \t\n\r", begin);
+		tokens.push_back(classes.substr(begin, end == std::string::npos ? std::string::npos : end - begin));
+		start = end == std::string::npos ? classes.size() : end;
+	}
+	bool pandoc = false;
+	for (auto &t : tokens) {
+		if (t.compare(0, 9, "language-") == 0 && t.size() > 9) {
+			return t.substr(9);
+		}
+		pandoc = pandoc || t == "sourceCode";
+	}
+	if (pandoc) {
+		for (auto &t : tokens) {
+			if (t != "sourceCode" && t != "numberSource" && t != "numberLines" && t != "lineAnchors") {
+				return t;
+			}
+		}
+	}
+	return std::string();
+}
+
+//! The text of an element and of everything under it, in document order. A <br> is a line
+//! break. pandoc writes a highlighted listing as <pre><code><span>..</span></code></pre>,
+//! so the text of a code block sits in descendants, not in the <pre>'s first text node.
+void AppendDescendantText(const pugi::xml_node &node, std::string &out) {
+	for (auto child : node.children()) {
+		if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata) {
+			out += child.value();
+		} else if (child.type() == pugi::node_element) {
+			if (Lower(child.name()) == "br") {
+				out += '\n';
+			} else {
+				AppendDescendantText(child, out);
+			}
+		}
+	}
+}
+
 void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<EpubBlock> &out, int depth) {
 	for (auto child : node.children()) {
 		if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata) {
@@ -622,11 +676,36 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 			block.css_class = SourceClasses(child);
 			// A <pre> means its whitespace is the content, so it is taken raw rather
 			// than through the run collector, which folds runs of spaces.
-			std::string text = child.text().get();
-			if (text.empty()) {
-				text = Trim(child.child_value());
+			std::string text;
+			bool nested = false;
+			for (auto grand : child.children()) {
+				nested = nested || grand.type() == pugi::node_element;
+			}
+			if (nested) {
+				AppendDescendantText(child, text);
+			} else {
+				text = child.text().get();
+				if (text.empty()) {
+					text = Trim(child.child_value());
+				}
 			}
 			block.content = text;
+			// The <code> child's class is the cleaner one: pandoc puts numberSource and
+			// numberLines on the <pre>.
+			block.language = LanguageFromClass(child.child("code").attribute("class").value());
+			if (block.language.empty()) {
+				block.language = LanguageFromClass(child.attribute("class").value());
+			}
+			out.push_back(std::move(block));
+		} else if (tag == "img") {
+			// An <img> that is not inside a text block, as in <figure><img><figcaption>.
+			// Inside a paragraph it is an inline row, from CollectRuns. Same shape as that
+			// row: alt text as content, the archive member as src.
+			EpubBlock block;
+			block.element_type = DuckBlockVocabulary::TYPE_IMAGE;
+			block.level = depth;
+			block.content = child.attribute("alt").value();
+			block.src = ImageSrc(child, ctx.base_dir);
 			out.push_back(std::move(block));
 		} else if (tag == "ul" || tag == "ol" || tag == "dl") {
 			// A LIST IS A CONTAINER. Previously these fell through to the
@@ -1399,6 +1478,12 @@ std::vector<Block> ReadEpub(ByteSource &source, ContainerStatus &status) {
 		}
 		if (!block.css_class.empty()) {
 			row.attributes["class"] = block.css_class;
+		}
+		if (!block.language.empty()) {
+			row.attributes["language"] = block.language;
+		}
+		if (!block.src.empty()) {
+			row.attributes["src"] = block.src;
 		}
 		if (!block.key.empty()) {
 			row.attributes[DuckBlockVocabulary::ATTR_KEY] = block.key;

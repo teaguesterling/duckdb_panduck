@@ -1,0 +1,116 @@
+# name: test/sql/epub_code_figures.test
+# description: read_epub_blocks() code text, code language and images outside a text block
+# group: [sql]
+
+#
+# WHY THESE MATTER. doc_code_blocks and doc_images list what a document holds. For EPUB they
+# listed too little, because the reader dropped the text of a highlighted listing and every
+# image that sat outside a paragraph. pandoc's EPUB writes a fenced block as
+# <pre><code><span>..</span></code></pre>, with the text in the spans, so a consumer that
+# asks "what code does this book quote" got NULL.
+
+require panduck
+
+# ---------------------------------------------------------------------------
+# R1. A code block's text is the full text of its element, spans and all, with its line
+# breaks. A <pre> with plain text keeps working as before.
+# ---------------------------------------------------------------------------
+query T
+SELECT replace(content, chr(10), '|')
+FROM read_epub_blocks('test/fixtures/epub_code_figures.epub')
+WHERE element_type = 'code' ORDER BY element_order;
+----
+def f():|    return 1
+int x;
+fn main() {}|// end
+SELECT 1;
+plain code
+no language here
+sourceCode alone
+old style|  kept
+mixed bold text|after break
+
+# Text outside code does not change: the paragraph and heading rows keep their text.
+query T
+SELECT content FROM read_epub_blocks('test/fixtures/epub_code_figures.epub')
+WHERE element_type IN ('heading', 'paragraph') AND content ILIKE '%code%' ORDER BY element_order;
+----
+Code
+Before the code.
+After the code.
+
+# ---------------------------------------------------------------------------
+# R2. attributes['language'] from the class of the <pre> or its <code>: `language-xxx`
+# (HTML5) and `sourceCode xxx` (pandoc, which adds numberSource and numberLines beside the
+# language). A class that names no language gives no key. The key is `language`, spelled
+# as the document wrote it, as in the markdown reader. The `class` attribute stays.
+# ---------------------------------------------------------------------------
+query TT
+SELECT replace(content, chr(10), '|'), coalesce(attributes['language'], '-')
+FROM read_epub_blocks('test/fixtures/epub_code_figures.epub')
+WHERE element_type = 'code' ORDER BY element_order;
+----
+def f():|    return 1	python
+int x;	c
+fn main() {}|// end	rust
+SELECT 1;	sql
+plain code	-
+no language here	-
+sourceCode alone	-
+old style|  kept	-
+mixed bold text|after break	-
+
+query T
+SELECT coalesce(attributes['class'], '-')
+FROM read_epub_blocks('test/fixtures/epub_code_figures.epub')
+WHERE element_type = 'code' ORDER BY element_order;
+----
+sourceCode python
+sourceCode numberSource c numberLines
+-
+language-sql
+-
+highlight
+sourceCode
+-
+-
+
+# A language key exists only on code rows with a language.
+query I
+SELECT count(*) FROM read_epub_blocks('test/fixtures/epub_code_figures.epub')
+WHERE attributes['language'] IS NOT NULL AND element_type <> 'code';
+----
+0
+
+# ---------------------------------------------------------------------------
+# R3. An <img> outside a text block gives an image row with its alt text as content and its
+# archive member as attributes['src'], in document order, before the figure's caption. The
+# caption row is as it was. An <img> inside a paragraph is the inline row it always was.
+# An SVG <image> gives no row: it is not an <img>, and nothing asked for it.
+# ---------------------------------------------------------------------------
+query TTTT
+SELECT kind, element_type, coalesce(nullif(content, ''), '-'), coalesce(attributes['src'], '-')
+FROM read_epub_blocks('test/fixtures/epub_code_figures.epub')
+WHERE element_type IN ('image', 'caption') ORDER BY element_order;
+----
+inline	image	inline alt	OEBPS/media/inline.png
+block	image	A cap	OEBPS/media/file0.png
+block	caption	A cap	-
+block	image	bare alt	OEBPS/media/bare.png
+block	image	quote alt	OEBPS/media/in-quote.png
+block	image	one	OEBPS/media/one.png
+block	image	two	OEBPS/media/two.png
+block	caption	Two images	-
+block	image	-	OEBPS/media/noalt.png
+
+# doc_images lists them all, and the document's order is kept.
+query TT
+SELECT coalesce(alt_text, '-'), url FROM doc_images('test/fixtures/epub_code_figures.epub') ORDER BY element_order;
+----
+inline alt	OEBPS/media/inline.png
+A cap	OEBPS/media/file0.png
+bare alt	OEBPS/media/bare.png
+quote alt	OEBPS/media/in-quote.png
+one	OEBPS/media/one.png
+two	OEBPS/media/two.png
+-	OEBPS/media/noalt.png

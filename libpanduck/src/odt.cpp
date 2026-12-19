@@ -129,6 +129,9 @@ struct Run {
 	//! footnote, which carry an element_type of their own.
 	std::string special_type;
 	std::map<std::string, std::string> attrs;
+	//! An image's alt text. Not `text`: that is summed into the paragraph's own
+	//! text, and an image's description is not the paragraph's words.
+	std::string alt;
 };
 
 //! Walk the mixed content of a text:p / text:h in document order. ODT
@@ -208,6 +211,14 @@ void CollectRuns(const pugi::xml_node &node, const RunFormat &inherited, const s
 				Run r;
 				r.special_type = DuckBlockVocabulary::INLINE_IMAGE;
 				r.attrs["src"] = img.attribute("xlink:href").value();
+				// ALT TEXT AND TITLE. ODF keeps them as <svg:desc> and <svg:title>
+				// children of the frame, beside the <draw:image>. A bare draw:image
+				// has neither. An empty element is no text, so it adds nothing.
+				r.alt = child.child("svg:desc").text().get();
+				std::string title = child.child("svg:title").text().get();
+				if (!title.empty()) {
+					r.attrs["title"] = title;
+				}
 				runs.push_back(std::move(r));
 			}
 		} else if (tag == "text:note") {
@@ -889,8 +900,8 @@ std::vector<OdtBlock> ParseOdtFile(ByteSource &source, ContainerStatus &status) 
 			block.content = trimmed;
 		} else {
 			for (auto &r : runs) {
-				block.inlines.push_back(
-				    OdtInline {r.special_type.empty() ? r.fmt.ElementType() : r.special_type, r.text, r.attrs});
+				block.inlines.push_back(OdtInline {r.special_type.empty() ? r.fmt.ElementType() : r.special_type,
+				                                   r.alt.empty() ? r.text : r.alt, r.attrs});
 			}
 		}
 		blocks.push_back(std::move(block));

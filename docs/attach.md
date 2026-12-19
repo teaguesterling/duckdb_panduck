@@ -49,8 +49,8 @@ Invalid Input Error: csv: unterminated quote in record 2
 `code`, `links`, `images` and `metadata` call `doc_code_blocks`, `doc_links`, `doc_images` and
 `doc_metadata` ([doc_namespace.md](doc_namespace.md)) and keep their column names: `address` is the function's
 `url`, `alt` is its `alt_text`, and `content` is its `code`. `images.alt` is the text the
-reader gives: `A caption` for rst and docx, and NULL for odt, which does not read it yet. `title` is
-NULL where the reader gives no title (docx reads `wp:docPr` `title`). `links.text` is the words of the link, including words
+reader gives: `A caption` for rst, the `wp:docPr` `descr` of a docx image and the `svg:desc` of an odt image.
+`title` is NULL where the reader gives no title (docx reads `wp:docPr` `title`, odt `svg:title`). `links.text` is the words of the link, including words
 inside bold or italic runs. `code.section` is the full title of the heading above the block, as
 `doc_toc` gives it, also for a heading with inline formatting (it was NULL there before).
 

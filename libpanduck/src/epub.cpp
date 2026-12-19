@@ -397,8 +397,26 @@ std::string ImageSrc(const pugi::xml_node &img, const std::string &base_dir) {
 	return src;
 }
 
+//! THE MOST LEVELS OF NESTED ELEMENTS A WALK THAT BUILDS ROWS GOES DOWN. The walks below
+//! recurse, once per level, and a chapter that nests 50 000 elements overflowed the stack and
+//! ended the process. Past this depth the reader stops and reports it (the chapter and this
+//! number), because quietly dropping the rest would lose text.
+//!
+//! WHY 128. Measured on a 256 KB stack: WalkBlocks takes up to about 1.3 KB a level and
+//! CollectRuns about 0.3 KB. A walk can go MAX_NESTING levels in WalkBlocks and, from a leaf,
+//! as many in CollectRuns, so the worst case is about 128 * 1.6 KB = 210 KB. That fits the
+//! smallest stack of a platform we build for, 1 MB on Windows, with a factor of 4, and a
+//! 512 KB thread stack with a factor of 2. Real books nest tens of levels: Word and Calibre
+//! exports reach 10 to 20. A walk that only collects text (AppendDescendantText) is a loop and
+//! has no limit.
+const int MAX_NESTING = 128;
+
 void CollectRuns(const pugi::xml_node &node, const RunFormat &inherited, const std::string &href, const CssRules &rules,
-                 const std::string &base_dir, std::vector<Run> &runs) {
+                 const std::string &base_dir, std::vector<Run> &runs, int nest, bool &too_deep) {
+	if (nest > MAX_NESTING) {
+		too_deep = true;
+		return;
+	}
 	for (auto child : node.children()) {
 		if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata) {
 			std::string text = child.value();
@@ -433,7 +451,8 @@ void CollectRuns(const pugi::xml_node &node, const RunFormat &inherited, const s
 		if (tag == "a" && child.attribute("href")) {
 			child_href = child.attribute("href").value();
 		}
-		CollectRuns(child, FormatFor(child, tag, inherited, rules), child_href, rules, base_dir, runs);
+		CollectRuns(child, FormatFor(child, tag, inherited, rules), child_href, rules, base_dir, runs, nest + 1,
+		            too_deep);
 	}
 }
 
@@ -452,6 +471,8 @@ bool HasBlockChildren(const pugi::xml_node &node) {
 struct DocContext {
 	CssRules rules;
 	std::string base_dir;
+	//! Set by a walk that reached MAX_NESTING. Mutable: the walks take the context by const reference.
+	mutable bool too_deep = false;
 };
 
 //! A cell's text, through the same run collection every other block uses -- so
@@ -461,7 +482,7 @@ struct DocContext {
 //! `{"headers": [...], "rows": [[...]]}`.
 std::string CellText(const pugi::xml_node &cell, const DocContext &ctx) {
 	std::vector<Run> runs;
-	CollectRuns(cell, RunFormat(), std::string(), ctx.rules, ctx.base_dir, runs);
+	CollectRuns(cell, RunFormat(), std::string(), ctx.rules, ctx.base_dir, runs, 0, ctx.too_deep);
 	std::string all;
 	for (auto &r : runs) {
 		all += r.text;
@@ -492,7 +513,11 @@ bool IsHeaderRow(const pugi::xml_node &row) {
 
 //! Collect every <tr> under a table, at any depth -- thead/tbody/tfoot are
 //! optional in HTML and real EPUBs use all the spellings.
-void CollectRows(const pugi::xml_node &node, std::vector<pugi::xml_node> &rows) {
+void CollectRows(const pugi::xml_node &node, std::vector<pugi::xml_node> &rows, int nest, bool &too_deep) {
+	if (nest > MAX_NESTING) {
+		too_deep = true;
+		return;
+	}
 	for (auto child : node.children()) {
 		if (child.type() != pugi::node_element) {
 			continue;
@@ -501,7 +526,7 @@ void CollectRows(const pugi::xml_node &node, std::vector<pugi::xml_node> &rows) 
 		if (tag == "tr") {
 			rows.push_back(child);
 		} else if (tag == "thead" || tag == "tbody" || tag == "tfoot") {
-			CollectRows(child, rows);
+			CollectRows(child, rows, nest + 1, too_deep);
 		}
 	}
 }
@@ -537,7 +562,7 @@ std::string SourceClasses(const pugi::xml_node &node) {
 void EmitBlock(const pugi::xml_node &node, const std::string &element_type, int heading_level, const DocContext &ctx,
                std::vector<EpubBlock> &out, int depth, const std::string &role = std::string()) {
 	std::vector<Run> runs;
-	CollectRuns(node, RunFormat(), std::string(), ctx.rules, ctx.base_dir, runs);
+	CollectRuns(node, RunFormat(), std::string(), ctx.rules, ctx.base_dir, runs, 0, ctx.too_deep);
 
 	std::string all;
 	bool any_format = false;
@@ -613,22 +638,40 @@ std::string LanguageFromClass(const std::string &classes) {
 //! The text of an element and of everything under it, in document order. A <br> is a line
 //! break. pandoc writes a highlighted listing as <pre><code><span>..</span></code></pre>,
 //! so the text of a code block sits in descendants, not in the <pre>'s first text node.
-void AppendDescendantText(const pugi::xml_node &node, std::string &out) {
-	for (auto child : node.children()) {
-		if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata) {
-			out += child.value();
-		} else if (child.type() == pugi::node_element) {
-			if (Lower(child.name()) == "br") {
+void AppendDescendantText(const pugi::xml_node &root, std::string &out) {
+	// A loop with no recursion, so any nesting depth is read in full.
+	auto node = root.first_child();
+	while (node) {
+		if (node.type() == pugi::node_pcdata || node.type() == pugi::node_cdata) {
+			out += node.value();
+		} else if (node.type() == pugi::node_element) {
+			if (Lower(node.name()) == "br") {
 				out += '\n';
-			} else {
-				AppendDescendantText(child, out);
+			} else if (node.first_child()) {
+				node = node.first_child();
+				continue;
 			}
 		}
+		// next node in document order: a sibling, else the nearest ancestor's sibling
+		while (node && !node.next_sibling()) {
+			node = node.parent();
+			if (node == root) {
+				return;
+			}
+		}
+		node = node.next_sibling();
 	}
 }
 
-void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<EpubBlock> &out, int depth) {
+void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<EpubBlock> &out, int depth, int nest) {
+	if (nest > MAX_NESTING) {
+		ctx.too_deep = true;
+		return;
+	}
 	for (auto child : node.children()) {
+		if (ctx.too_deep) {
+			return;
+		}
 		if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata) {
 			// Bare text directly inside a container is rare but legal, and dropping
 			// it would be the ODT text:list mistake again: losing structure is a gap,
@@ -739,7 +782,7 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 				block.number_delim = "Period";
 			}
 			out.push_back(std::move(block));
-			WalkBlocks(child, ctx, out, depth + 1);
+			WalkBlocks(child, ctx, out, depth + 1, nest + 1);
 		} else if (tag == "blockquote" || tag == "div" || SECTIONING.count(tag)) {
 			bool structural = tag != "blockquote";
 			EpubBlock block;
@@ -762,7 +805,7 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 			block.level = depth;
 			auto before = out.size();
 			out.push_back(std::move(block));
-			WalkBlocks(child, ctx, out, depth + 1);
+			WalkBlocks(child, ctx, out, depth + 1, nest + 1);
 			if (structural && out.size() == before + 1) {
 				// A div or section that turned out to contain nothing is layout
 				// scaffolding, not structure -- pandoc's own EPUB writer emits an empty
@@ -818,14 +861,14 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 			// for the faithful one. So the attribute is omitted and the loss is real.
 			// Documented rather than hidden.
 			std::vector<pugi::xml_node> rows;
-			CollectRows(child, rows);
+			CollectRows(child, rows, 0, ctx.too_deep);
 
 			std::vector<std::string> headers;
 			size_t first_body = 0;
 			auto thead = child.child("thead");
 			if (thead) {
 				std::vector<pugi::xml_node> head_rows;
-				CollectRows(thead, head_rows);
+				CollectRows(thead, head_rows, 0, ctx.too_deep);
 				if (!head_rows.empty()) {
 					for (auto cell : head_rows[0].children()) {
 						std::string ct = cell.name();
@@ -904,7 +947,7 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 				block.role = item_role;
 				block.css_class = SourceClasses(child);
 				out.push_back(std::move(block));
-				WalkBlocks(child, ctx, out, depth + 1);
+				WalkBlocks(child, ctx, out, depth + 1, nest + 1);
 			} else {
 				// <li>text</li>: the TIGHT form, and its run belongs on the ITEM.
 				//
@@ -927,7 +970,7 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 		} else {
 			// Unknown or transparent element: recurse. Never drop, for the same
 			// reason as the bare-text case above.
-			WalkBlocks(child, ctx, out, depth);
+			WalkBlocks(child, ctx, out, depth, nest + 1);
 		}
 	}
 }
@@ -1413,7 +1456,11 @@ std::vector<EpubBlock> ParseEpubFile(ByteSource &source, ContainerStatus &status
 			ParseCss(style.child_value(), ctx.rules);
 		}
 
-		WalkBlocks(html.child("body"), ctx, blocks, 1);
+		WalkBlocks(html.child("body"), ctx, blocks, 1, 0);
+		if (ctx.too_deep) {
+			status = ContainerStatus::NestingTooDeep(doc_path, MAX_NESTING);
+			return std::vector<EpubBlock>();
+		}
 	}
 	// AFTER the blocks, which spec 6.2 makes a contract rather than a
 	// convenience.

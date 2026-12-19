@@ -61,7 +61,10 @@ struct ContainerStatus {
 		MANIFEST_NO_ROOT,
 		//! The manifest names a root document the archive does not contain.
 		//! `member` is the path it named. EPUB only today, same reason.
-		MANIFEST_ROOT_MISSING
+		MANIFEST_ROOT_MISSING,
+		//! `member` nests elements deeper than the reader walks (`detail` is the limit, as
+		//! text). EPUB only today: a deeper walk would overflow the stack.
+		NESTING_TOO_DEEP
 	};
 
 	Code code = OK;
@@ -106,6 +109,14 @@ struct ContainerStatus {
 		ContainerStatus s;
 		s.code = MANIFEST_ROOT_MISSING;
 		s.member = member;
+		return s;
+	}
+
+	static ContainerStatus NestingTooDeep(const std::string &member, int limit) {
+		ContainerStatus s;
+		s.code = NESTING_TOO_DEEP;
+		s.member = member;
+		s.detail = std::to_string(limit);
 		return s;
 	}
 };

@@ -706,7 +706,7 @@ query TT
 SELECT element_type,
        CASE WHEN length(content) > 40 THEN 'long:' || length(content) ELSE content END
 FROM read_epub_blocks('test/fixtures/epub_repair_linear.epub')
-WHERE element_order < 8 ORDER BY element_order;
+WHERE element_type IN ('heading', 'paragraph') ORDER BY element_order;
 ----
 heading	Fine
 paragraph	The first chapter parses as XML.

@@ -121,11 +121,9 @@ void RunEpubTests() {
 	// drops text is no repair.
 	::panduck::ContainerStatus linear;
 	const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
-	const std::vector<::panduck::Block> big =
-	    ::panduck::epub::ReadEpub(FixturePath("epub_repair_linear.epub"), linear);
+	const std::vector<::panduck::Block> big = ::panduck::epub::ReadEpub(FixturePath("epub_repair_linear.epub"), linear);
 	const double seconds =
-	    std::chrono::duration_cast<std::chrono::duration<double> >(std::chrono::steady_clock::now() - started)
-	        .count();
+	    std::chrono::duration_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now() - started).count();
 	CHECK(linear.Ok());
 	CHECK_MSG(seconds < 10.0, "reading three big malformed chapters took " + std::to_string(seconds) +
 	                              " s: the chapter repair is not linear");

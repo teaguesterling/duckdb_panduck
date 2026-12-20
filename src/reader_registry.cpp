@@ -1422,9 +1422,13 @@ const panduck::PanduckMacro SCALAR_MACROS[] = {
      // times. A NULL element is an error, as in read_panduck_doc: list_distinct would drop it.
      // An explicit `format` is refused for two or more different files: read_panduck_doc ignores it
      // there and reads each file by its extension, so the rows would change with the list length.
-     // One file (also a path listed twice) keeps it. A NULL format keeps its present error.
+     // One file (also a path listed twice) keeps it. A NULL format is refused first, for one file and for
+     // several, with the error that doc_toc, doc_section, doc_search_sections and doc_sections give: so all nine
+     // functions answer a NULL format alike.
      "list_transform([panduck_source_list(src)], lambda l: "
-     "  CASE WHEN list_bool_or(list_transform(l, lambda p: p IS NULL)) "
+     "  CASE WHEN format IS NULL "
+     "       THEN error('panduck: cannot use NULL as argument for \"format\"') "
+     "       WHEN list_bool_or(list_transform(l, lambda p: p IS NULL)) "
      "       THEN error('panduck: a multi-document source contains a NULL path') "
      "       WHEN len(list_distinct(l)) > 1 AND format IS NOT NULL AND format <> 'auto' "
      "       THEN error('panduck: format := ' || panduck_quote(format) || ' cannot be used with several files: each "

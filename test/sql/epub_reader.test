@@ -696,3 +696,22 @@ SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed_chapters.epub')
 WHERE content IN ('The first chapter parses as XML.', 'Unclosed', 'Second paragraph survives.');
 ----
 3
+
+# The chapter repair is linear in the size of a bad chapter. epub_repair_linear.epub has
+# three chapters of 400 to 600 KB full of `<` that start no tag (see
+# make_epub_repair_linear_epub.py). A repair that rescans the rest of the chapter for every
+# `<` needs two minutes for this book (measured on 77a671a); a linear one, milliseconds.
+# The C++ test in libpanduck/test/test_epub.cpp holds the time bound; this one holds the rows.
+query TT
+SELECT element_type,
+       CASE WHEN length(content) > 40 THEN 'long:' || length(content) ELSE content END
+FROM read_epub_blocks('test/fixtures/epub_repair_linear.epub')
+WHERE element_type IN ('heading', 'paragraph') ORDER BY element_order;
+----
+heading	Fine
+paragraph	The first chapter parses as XML.
+paragraph	Stray
+paragraph	long:499999
+paragraph	Space
+paragraph	a
+paragraph	Quote

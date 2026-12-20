@@ -6,6 +6,7 @@
 #include "panduck_test.hpp"
 #include "panduck_test_modules.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -109,6 +110,32 @@ void RunEpubTests() {
 	CHECK_MSG(text_heading, "the unrepairable chapter lost its heading text");
 	CHECK_MSG(text_second, "the unrepairable chapter lost its second paragraph");
 	CHECK_MSG(text_quotes, "the unrepairable chapter did not decode &ldquo; and &rdquo;");
+
+	// THE REPAIR IS LINEAR IN THE SIZE OF A BAD CHAPTER. epub_repair_linear.epub holds three
+	// chapters of 400 to 600 KB, each unrepairable and each full of `<` that start no tag (see
+	// test/fixtures/make_epub_repair_linear_epub.py). A repair that rescans the rest of the
+	// chapter for every `<` needs minutes for the book (measured: 124 s on a build of
+	// 77a671a); a linear one needs milliseconds. The bound is 10 s for all three,
+	// far above a linear read and far below a quadratic one, so it does not pass by chance and
+	// does not fail on a busy machine. The words are checked too: a repair that is fast and
+	// drops text is no repair.
+	::panduck::ContainerStatus linear;
+	const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+	const std::vector<::panduck::Block> big = ::panduck::epub::ReadEpub(FixturePath("epub_repair_linear.epub"), linear);
+	const double seconds =
+	    std::chrono::duration_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now() - started).count();
+	CHECK(linear.Ok());
+	CHECK_MSG(seconds < 10.0, "reading three big malformed chapters took " + std::to_string(seconds) +
+	                              " s: the chapter repair is not linear");
+	bool big_first = false, big_stray = false, big_space = false, big_quote = false;
+	for (size_t i = 0; i < big.size(); i++) {
+		const std::string c = Content(big[i]);
+		big_first = big_first || c.find("The first chapter parses as XML.") != std::string::npos;
+		big_stray = big_stray || c.find("Stray") != std::string::npos;
+		big_space = big_space || c.find("Space") != std::string::npos;
+		big_quote = big_quote || c.find("Quote") != std::string::npos;
+	}
+	CHECK_MSG(big_first && big_stray && big_space && big_quote, "a big malformed chapter lost its heading text");
 }
 
 } // namespace panduck_test

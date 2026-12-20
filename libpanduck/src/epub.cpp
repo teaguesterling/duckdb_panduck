@@ -1033,12 +1033,18 @@ bool IsNameChar(char c) {
 	return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == ':' || c == '.';
 }
 
+//! One bit per quote state of a tag scan: none, `'`, `"`.
+unsigned char QuoteBit(char quote) {
+	return quote == 0 ? 1 : (quote == '\'' ? 2 : 4);
+}
+
 //! Fix what an XML parser rejects in HTML-flavoured XHTML, and nothing else:
 //! entities, bare ampersands and void elements. Comments, CDATA and processing
 //! instructions are copied untouched, since `&` and `<br>` mean nothing there.
 std::string RepairXhtml(const std::string &in) {
 	std::string out;
 	out.reserve(in.size() + in.size() / 16);
+	std::vector<unsigned char> dead; // see the tag scan below; empty until a scan fails
 	size_t i = 0;
 	while (i < in.size()) {
 		char c = in[i];
@@ -1061,10 +1067,27 @@ std::string RepairXhtml(const std::string &in) {
 				i = end;
 				continue;
 			}
-			// A tag. Find its end, skipping quoted attribute values.
+			// `<` followed by no name (a space, a digit, `<>`) is text ("a < b"). Decided from
+			// the characters after it, before any scan for a `>`: a name has no `>` or quote
+			// in it, so the tag's end cannot change the answer.
+			size_t name_at = i + (i + 1 < in.size() && in[i + 1] == '/' ? 2 : 1);
+			if (name_at >= in.size() || !IsNameChar(in[name_at])) {
+				out += "&lt;";
+				i++;
+				continue;
+			}
+			// A tag. Find its end, skipping quoted attribute values. A scan that reaches
+			// the end of the input without a `>` marks every (offset, quote state) it
+			// passed in `dead`; a later scan that reaches one stops there, since the
+			// first scan already showed the end is all that is left. Without this, every
+			// stray `<` rescans the rest of the chapter: quadratic.
 			size_t j = i + 1;
 			char quote = 0;
+			bool found = false;
 			while (j < in.size()) {
+				if (!dead.empty() && (dead[j] & QuoteBit(quote))) {
+					break;
+				}
 				char d = in[j];
 				if (quote) {
 					if (d == quote) {
@@ -1073,12 +1096,25 @@ std::string RepairXhtml(const std::string &in) {
 				} else if (d == '"' || d == '\'') {
 					quote = d;
 				} else if (d == '>') {
+					found = true;
 					break;
 				}
 				j++;
 			}
-			if (j >= in.size()) {
+			if (!found) {
 				// No closing '>': a stray '<' in text.
+				if (dead.empty()) {
+					dead.assign(in.size() + 1, 0);
+				}
+				char q = 0;
+				for (size_t k = i + 1; k < j; k++) {
+					dead[k] |= QuoteBit(q);
+					if (q) {
+						q = in[k] == q ? 0 : q;
+					} else if (in[k] == '"' || in[k] == '\'') {
+						q = in[k];
+					}
+				}
 				out += "&lt;";
 				i++;
 				continue;
@@ -1091,12 +1127,6 @@ std::string RepairXhtml(const std::string &in) {
 				name_end++;
 			}
 			std::string name = Lower(tag_text.substr(n, name_end - n));
-			if (name.empty()) {
-				// `<` followed by a space or digit is text ("a < b").
-				out += "&lt;";
-				i++;
-				continue;
-			}
 			if (IsVoidTag(name)) {
 				if (closing) {
 					// </br> and friends: the element was already closed.

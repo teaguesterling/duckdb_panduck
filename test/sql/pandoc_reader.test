@@ -491,7 +491,7 @@ FROM read_pandoc_blocks_string(
   '{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"before"},{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"the body"}]}]},{"t":"Str","c":"after"}]}]}')
 ORDER BY element_order;
 ----
-0	block	1	paragraph	(empty)
+0	block	1	paragraph	<NULL>
 1	inline	2	text	before
 2	inline	2	note	(empty)
 3	inline	3	text	the body

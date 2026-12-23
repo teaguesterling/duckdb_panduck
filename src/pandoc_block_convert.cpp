@@ -46,7 +46,7 @@ static Value CreateDocBlock(const string &block_type, const string &content, con
 	child_list_t<Value> struct_values;
 	struct_values.push_back(make_pair("kind", Value(DuckBlockTypes::KIND_BLOCK)));
 	struct_values.push_back(make_pair("element_type", Value(block_type)));
-	struct_values.push_back(make_pair("content", Value(content)));
+	struct_values.push_back(make_pair("content", content.empty() ? Value(LogicalType::VARCHAR) : Value(content)));
 	struct_values.push_back(make_pair("level", level));
 	struct_values.push_back(make_pair("encoding", Value(encoding)));
 	struct_values.push_back(make_pair("attributes", CreateAttrsMap(attrs)));
@@ -63,7 +63,7 @@ static Value CreateDocValue(const string &value_type, const string &content, con
 	child_list_t<Value> struct_values;
 	struct_values.push_back(make_pair("kind", Value(DuckBlockTypes::KIND_VALUE)));
 	struct_values.push_back(make_pair("element_type", Value(value_type)));
-	struct_values.push_back(make_pair("content", Value(content)));
+	struct_values.push_back(make_pair("content", content.empty() ? Value(LogicalType::VARCHAR) : Value(content)));
 	struct_values.push_back(make_pair("level", level));
 	struct_values.push_back(make_pair("encoding", Value("text")));
 	struct_values.push_back(make_pair("attributes", CreateAttrsMap(attrs)));

@@ -1,0 +1,30 @@
+# name: test/sql/pandoc_empty_content_null.test
+# description: read_pandoc_blocks() stores empty content as NULL, like the other readers (#107)
+# group: [sql]
+
+require panduck
+
+# WHY: the spec's portable test is coalesce(content, '') <> ''. A reader that emits ''
+# where the other ten emit NULL makes `content IS NULL` find empty blocks in one format only.
+query TT
+SELECT element_type, content IS NULL FROM read_pandoc_blocks_string(
+  '{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"CodeBlock","c":[["",[],[]],""]},{"t":"Para","c":[]}]}')
+ORDER BY element_order;
+----
+code	true
+paragraph	true
+
+# Non-empty content is unchanged.
+query T
+SELECT content FROM read_pandoc_blocks_string(
+  '{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"CodeBlock","c":[["",[],[]],"x = 1"]}]}');
+----
+x = 1
+
+# The writer accepts the NULL content: the empty code block survives a round trip.
+query T
+SELECT panduck_blocks_to_pandoc_blocks([
+  {'kind':'block','element_type':'code','content':NULL,'level':1,
+   'encoding':'text','attributes':MAP{},'element_order':0}]) IS NOT NULL;
+----
+true

@@ -18,6 +18,10 @@
 
 require panduck
 
+# Windows cannot open a directory as a file, so the trigger below fails at the
+# open there ("file not found") and never reaches the read.
+require notwindows
+
 statement error
 SELECT * FROM read_docx_blocks('test/fixtures');
 ----

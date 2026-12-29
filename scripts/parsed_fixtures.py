@@ -347,8 +347,12 @@ def main():
         prior = read_manifest()
         all_diffs, warn_diffs, stale_labels = [], [], []
         for name, source, ext in FIXTURES:
-            (warn_diffs if name in NON_BLOCKING else all_diffs).extend(
-                diff_fixture(duck, name, source))
+            for line in diff_fixture(duck, name, source):
+                # Only a CONTENT difference in a non-blocking fixture is a warning. A missing
+                # stored fixture, or a reader that returned zero blocks, is not drift.
+                hard = "NO STORED FIXTURE" in line or \
+                    ("BLOCK COUNT" in line and line.endswith("-> 0"))
+                (warn_diffs if name in NON_BLOCKING and not hard else all_diffs).append(line)
             row = prior.get(name)
             if row:
                 if row.get("source_sha256") != sha256_of(ROOT / source):
@@ -387,7 +391,7 @@ def main():
         if warn_diffs:
             print("\n".join(warn_diffs))
             msg = (f"WARNING (non-blocking): {len(warn_diffs)} difference(s) in "
-                   f"{', '.join(sorted(NON_BLOCKING))}: an upstream reader changed. "
+                   f"{', '.join(sorted(NON_BLOCKING))}: the pdf extension or panduck changed. "
                    "See https://github.com/asubbarao/duckdb-pdf/issues/77. The stored fixture is unchanged.")
             print(f"\n{msg}\n")
             print(f"::warning title=Parsed fixture drift (non-blocking)::{msg}")

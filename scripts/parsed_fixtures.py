@@ -76,6 +76,12 @@ FIXTURES = [
     ("two_pages_pdf", "test/fixtures/two_pages.pdf", "pdf"),
 ]
 
+# Fixtures whose reader drift is a WARNING, not a failure. Only the pdf reader is listed: the
+# third-party `pdf` extension 0.11.0 merges headings into paragraphs (UPSTREAM-ISSUE). The
+# stored fixture stays as it is. Every other fixture still fails the job on drift. A source
+# change is never non-blocking. Remove the name here when upstream is fixed.
+NON_BLOCKING = {"two_pages_pdf"}
+
 BLOCK_COLS = ["kind", "element_type", "content", "level", "encoding", "attributes", "element_order"]
 
 # Where this script resolves the community readers. Under build/ because that is already
@@ -339,9 +345,10 @@ def main():
 
     if args.check:
         prior = read_manifest()
-        all_diffs, stale_labels = [], []
+        all_diffs, warn_diffs, stale_labels = [], [], []
         for name, source, ext in FIXTURES:
-            all_diffs += diff_fixture(duck, name, source)
+            (warn_diffs if name in NON_BLOCKING else all_diffs).extend(
+                diff_fixture(duck, name, source))
             row = prior.get(name)
             if row:
                 if row.get("source_sha256") != sha256_of(ROOT / source):
@@ -377,6 +384,14 @@ def main():
             print("\n".join(stale_labels))
             print()
 
+        if warn_diffs:
+            print("\n".join(warn_diffs))
+            msg = (f"WARNING (non-blocking): {len(warn_diffs)} difference(s) in "
+                   f"{', '.join(sorted(NON_BLOCKING))}: an upstream reader changed. "
+                   "See UPSTREAM-ISSUE. The stored fixture is unchanged.")
+            print(f"\n{msg}\n")
+            print(f"::warning title=Parsed fixture drift (non-blocking)::{msg}")
+
         if all_diffs:
             print("DRIFT: today's readers would not reproduce these fixtures.\n")
             print("\n".join(all_diffs))
@@ -390,7 +405,9 @@ def main():
                 pathlib.Path(args.diff_out).write_text("\n".join(all_diffs) + "\n")
             return 1
 
-        if stale_labels:
+        if warn_diffs:
+            print("OK for blocking fixtures. The warning above does not fail the job.")
+        elif stale_labels:
             print("OK: versions moved but output is byte-identical. Refresh the labels with")
             print("    make regen-parsed-fixtures")
             print("    (no block changes; the manifest is what goes stale.)")

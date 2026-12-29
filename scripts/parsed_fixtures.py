@@ -77,7 +77,7 @@ FIXTURES = [
 ]
 
 # Fixtures whose reader drift is a WARNING, not a failure. Only the pdf reader is listed: the
-# third-party `pdf` extension 0.11.0 merges headings into paragraphs (UPSTREAM-ISSUE). The
+# third-party `pdf` extension 0.11.0 merges headings into paragraphs (https://github.com/asubbarao/duckdb-pdf/issues/77). The
 # stored fixture stays as it is. Every other fixture still fails the job on drift. A source
 # change is never non-blocking. Remove the name here when upstream is fixed.
 NON_BLOCKING = {"two_pages_pdf"}
@@ -388,7 +388,7 @@ def main():
             print("\n".join(warn_diffs))
             msg = (f"WARNING (non-blocking): {len(warn_diffs)} difference(s) in "
                    f"{', '.join(sorted(NON_BLOCKING))}: an upstream reader changed. "
-                   "See UPSTREAM-ISSUE. The stored fixture is unchanged.")
+                   "See https://github.com/asubbarao/duckdb-pdf/issues/77. The stored fixture is unchanged.")
             print(f"\n{msg}\n")
             print(f"::warning title=Parsed fixture drift (non-blocking)::{msg}")
 

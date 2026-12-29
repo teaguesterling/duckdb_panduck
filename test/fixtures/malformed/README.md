@@ -12,6 +12,8 @@ into a check that expects to read it successfully.
 | `badxml.docx` | valid ZIP, unclosed XML inside | `Invalid Input Error` naming the part |
 | `unbalanced.rtf` | unclosed group, no trailing brace | degrades — RTF never throws |
 | `epub_deep_{p,div,list,blockquote,table,nav}.epub` | one shape nested 50 000 elements deep (`make_epub_deep_epub.py`) | `Invalid Input Error`: nests more than 128 elements deep |
+| `epub_part_{lying,lying64}.epub` | spine part declares 2000 bytes, holds 3 MiB; ordinary and zip64 (`make_epub_part_fail_epub.py`) | `IO Error`: could not be extracted |
+| `epub_part_missing.epub` | spine names a member the archive lacks | reads: the other chapter comes out |
 | `epub_deep_div_129.epub` | 129 nested `<div>`, one past the limit | the same error (`epub_deep_div_128.epub`, one fewer, is in `test/fixtures/` and reads) |
 
 The RTF row is the one worth stating: that reader documents "never throws on malformed

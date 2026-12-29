@@ -39,8 +39,7 @@ void RaiseContainerStatus(const ::panduck::ContainerStatus &status, const char *
 		throw InvalidInputException("%s: %s in %s nests more than %s elements deep, which panduck does not read",
 		                            reader_name, status.member, path, status.detail);
 	case ::panduck::ContainerStatus::PART_UNREADABLE:
-		throw IOException("%s: %s in %s could not be extracted: %s", reader_name, status.member, path,
-		                  status.detail);
+		throw IOException("%s: %s in %s could not be extracted: %s", reader_name, status.member, path, status.detail);
 	case ::panduck::ContainerStatus::OK:
 	default:
 		// An OK status reaching here means a caller tested the wrong thing. Not

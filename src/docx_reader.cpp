@@ -90,7 +90,7 @@ unique_ptr<FunctionData> DocxBind(ClientContext &context, TableFunctionBindInput
 	::panduck::ContainerStatus status;
 	result->rows = ::panduck::docx::ReadDocx(source, status);
 	if (!status.Ok()) {
-		RaiseContainerStatus(status, "read_docx_blocks", path);
+		RaiseContainerStatus(status, source, "read_docx_blocks", path);
 	}
 	return std::move(result);
 }

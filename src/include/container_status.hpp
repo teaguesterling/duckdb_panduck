@@ -1,5 +1,6 @@
 #pragma once
 
+#include "panduck/byte_source.hpp"
 #include "panduck/container_status.hpp"
 
 #include "duckdb.hpp"
@@ -35,5 +36,11 @@ namespace duckdb {
 //! returns: passing an OK status is a programming error and says so.
 [[noreturn]] void RaiseContainerStatus(const ::panduck::ContainerStatus &status, const char *reader_name,
                                        const std::string &path);
+
+//! The form the three tails call. A source that failed outranks the container
+//! status: it also leaves an unreadable archive, so `status` would say NOT_A_ZIP
+//! for what was a transport failure. Never returns, like the form above.
+[[noreturn]] void RaiseContainerStatus(const ::panduck::ContainerStatus &status, const ::panduck::ByteSource &source,
+                                       const char *reader_name, const std::string &path);
 
 } // namespace duckdb

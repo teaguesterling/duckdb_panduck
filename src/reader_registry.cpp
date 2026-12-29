@@ -3993,6 +3993,16 @@ size_t FileHandleSource::Read(void *buffer, size_t nr_bytes, uint64_t offset) {
 		handle.Read(buffer, static_cast<idx_t>(n), static_cast<idx_t>(offset));
 		return n;
 	} catch (...) {
+		// The message is kept (SetFailed) so the tail can raise the transport cause
+		// instead of the container's NOT_A_ZIP verdict; see ByteSource::Failed().
+		// Not narrowed: only the message is read, from std::exception when it is one.
+		try {
+			throw;
+		} catch (const std::exception &ex) {
+			SetFailed(ex.what());
+		} catch (...) {
+			SetFailed("unknown error");
+		}
 		// THE BOUNDARY CATCH THE CONTRACT REQUIRES. See the class comment: this
 		// call returns through a C callback frame inside miniz, and
 		// ByteSource::Read is must-not-throw-but-not-noexcept so that a failure
@@ -4004,13 +4014,9 @@ size_t FileHandleSource::Read(void *buffer, size_t nr_bytes, uint64_t offset) {
 		// exhaustion, and a filesystem registered by some future extension owes us
 		// no particular hierarchy.
 		//
-		// WHAT IT COSTS, recorded so the next person does not have to find out: the
-		// specific cause is dropped. An S3 403 reaches the user as the container
-		// reader's own failure message rather than as the permission error it was,
-		// because the only channel back through miniz is a byte count. Carrying the
-		// message out would need a second error channel between the source and the
-		// tail, which `core reports, tail raises` deliberately does not have; it is
-		// a candidate for later, not something to smuggle in here.
+		// THE CAUSE SURVIVES through Failed()/Error() (issue #135): the only channel
+		// back through miniz is a byte count, so the message goes on the source and
+		// the tail reads it before it translates the container status.
 		return 0;
 	}
 }

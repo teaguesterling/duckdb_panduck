@@ -21,6 +21,8 @@ void RaiseContainerStatus(const ::panduck::ContainerStatus &status, const char *
 	switch (status.code) {
 	case ::panduck::ContainerStatus::NOT_A_ZIP:
 		throw IOException("%s: not a readable ZIP archive: %s", reader_name, path);
+	case ::panduck::ContainerStatus::SOURCE_FAILED:
+		throw IOException("%s: could not read %s: %s", reader_name, path, status.detail);
 	case ::panduck::ContainerStatus::MISSING_MEMBER:
 		throw InvalidInputException("%s: %s is a ZIP but has no %s, so it is not the expected format", reader_name,
 		                            path, status.member);
@@ -42,6 +44,14 @@ void RaiseContainerStatus(const ::panduck::ContainerStatus &status, const char *
 		// an IOException: nothing is wrong with the user's file.
 		throw InternalException("%s: RaiseContainerStatus called with no failure to raise (%s)", reader_name, path);
 	}
+}
+
+void RaiseContainerStatus(const ::panduck::ContainerStatus &status, const ::panduck::ByteSource &source,
+                          const char *reader_name, const std::string &path) {
+	if (source.Failed()) {
+		RaiseContainerStatus(::panduck::ContainerStatus::SourceFailed(source.Error()), reader_name, path);
+	}
+	RaiseContainerStatus(status, reader_name, path);
 }
 
 } // namespace duckdb

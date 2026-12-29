@@ -95,7 +95,7 @@ unique_ptr<FunctionData> EpubBind(ClientContext &context, TableFunctionBindInput
 	::panduck::ContainerStatus status;
 	result->rows = ::panduck::epub::ReadEpub(source, status);
 	if (!status.Ok()) {
-		RaiseContainerStatus(status, "read_epub_blocks", path);
+		RaiseContainerStatus(status, source, "read_epub_blocks", path);
 	}
 	return std::move(result);
 }

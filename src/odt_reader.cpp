@@ -87,7 +87,7 @@ unique_ptr<FunctionData> OdtBind(ClientContext &context, TableFunctionBindInput 
 	::panduck::ContainerStatus status;
 	result->rows = ::panduck::odt::ReadOdt(source, status);
 	if (!status.Ok()) {
-		RaiseContainerStatus(status, "read_odt_blocks", path);
+		RaiseContainerStatus(status, source, "read_odt_blocks", path);
 	}
 	return std::move(result);
 }

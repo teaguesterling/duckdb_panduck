@@ -86,11 +86,39 @@ public:
 	//! container is opened from memory.
 	virtual const std::string &Name() const = 0;
 
+	//! True once an implementation swallowed a failure inside `Read`. `Read` returns
+	//! a byte count and nothing else (miniz's callback has no other channel), so a
+	//! failed read and a short read look the same to the container. This is the
+	//! second channel: the tail asks it BEFORE it translates the container status,
+	//! because a source that failed also leaves an unreadable archive, and the
+	//! failed source is the true cause. Never throws. `MemorySource` and
+	//! `FileSource` never set it.
+	bool Failed() const {
+		return failed;
+	}
+
+	//! The first failure's message, or empty when `Failed()` is false. Never throws.
+	const std::string &Error() const {
+		return error;
+	}
+
 protected:
-	ByteSource() {
+	ByteSource() : failed(false) {
+	}
+
+	//! For an implementation to call where it swallows a failure. The FIRST message
+	//! is kept: later reads usually fail the same way, and the first is the cause.
+	void SetFailed(const std::string &message) {
+		if (!failed) {
+			failed = true;
+			error = message;
+		}
 	}
 
 private:
+	bool failed;
+	std::string error;
+
 	//! Copy and assignment are suppressed on the base because an implementation
 	//! may own a FILE * (see FileSource); copying one would double-close it.
 	ByteSource(const ByteSource &) = delete;

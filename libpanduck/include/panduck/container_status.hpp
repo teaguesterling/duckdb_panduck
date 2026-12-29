@@ -68,7 +68,11 @@ struct ContainerStatus {
 		//! The byte source failed while it was read (a remote 403, a connection
 		//! reset). `detail` holds the source's message. Distinct from NOT_A_ZIP,
 		//! which only says the bytes did not parse.
-		SOURCE_FAILED
+		SOURCE_FAILED,
+		//! `member` is listed in the archive but its bytes did not extract (a lying
+		//! size, corrupt data, a CRC mismatch). `detail` is the reason. A member the
+		//! archive does not list is not this: it is MISSING_MEMBER or skipped.
+		PART_UNREADABLE
 	};
 
 	Code code = OK;
@@ -120,6 +124,14 @@ struct ContainerStatus {
 		ContainerStatus s;
 		s.code = MANIFEST_ROOT_MISSING;
 		s.member = member;
+		return s;
+	}
+
+	static ContainerStatus PartUnreadable(const std::string &member, const std::string &detail) {
+		ContainerStatus s;
+		s.code = PART_UNREADABLE;
+		s.member = member;
+		s.detail = detail;
 		return s;
 	}
 

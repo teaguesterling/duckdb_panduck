@@ -295,10 +295,36 @@ void BuildIndex(void *reader, std::unordered_map<std::string, int64_t> &index) {
 } // namespace
 
 bool ZipContainer::Read(const char *member, std::string &out) {
+	return ReadMember(member, out, nullptr) == READ_OK;
+}
+
+namespace {
+
+// minizip-ng's code as words a message can carry. The CRC and data codes are what a
+// member whose declared size is wrong produces: the stream inflates to a different
+// length than the header says, so the check at the end of the member fails.
+std::string DescribeReadError(int32_t err) {
+	switch (err) {
+	case MZ_CRC_ERROR:
+		return "checksum mismatch: the data does not match the size or CRC its header declares";
+	case MZ_DATA_ERROR:
+		return "corrupt compressed data";
+	case MZ_BUF_ERROR:
+		return "the data does not fit the size its header declares";
+	case MZ_SUPPORT_ERROR:
+		return "unsupported compression or encryption";
+	default:
+		return "extraction failed (minizip-ng error " + std::to_string(err) + ")";
+	}
+}
+
+} // namespace
+
+ZipContainer::ReadResult ZipContainer::ReadMember(const char *member, std::string &out, std::string *cause) {
 	// GUARD ON `open`: the constructor returns rather than throws, and a caller may
 	// not have checked IsOpen().
 	if (!impl->open) {
-		return false;
+		return READ_MISSING;
 	}
 	if (!impl->indexed) {
 		impl->indexed = true;
@@ -309,8 +335,9 @@ bool ZipContainer::Read(const char *member, std::string &out) {
 	// `Word/document.xml` by an odd writer still reads, exactly as before.
 	std::unordered_map<std::string, int64_t>::const_iterator found = impl->index.find(IndexKey(member));
 	if (found == impl->index.end()) {
-		return false;
+		return READ_MISSING;
 	}
+	// FROM HERE THE MEMBER IS LISTED, so every failure is READ_FAILED.
 	// GO TO THE ENTRY BY POSITION, which is what mz_zip_reader_locate_entry ends with
 	// after its walk. The reader keeps a pointer to the zip's one file_info record, and
 	// the zip refills that record in place when it moves. goto_first_entry makes the
@@ -327,23 +354,38 @@ bool ZipContainer::Read(const char *member, std::string &out) {
 	void *zip = nullptr;
 	if (mz_zip_reader_get_zip_handle(impl->reader, &zip) != MZ_OK ||
 	    mz_zip_reader_goto_first_entry(impl->reader) != MZ_OK) {
-		return false;
+		if (cause) {
+			*cause = "the archive directory could not be walked";
+		}
+		return READ_FAILED;
 	}
 	if (mz_zip_goto_entry(zip, found->second) != MZ_OK) {
 		if (mz_zip_reader_locate_entry(impl->reader, member, 1) != MZ_OK) {
-			return false;
+			if (cause) {
+				*cause = "the archive directory entry could not be reached";
+			}
+			return READ_FAILED;
 		}
 	}
 	int32_t length = mz_zip_reader_entry_save_buffer_length(impl->reader);
 	if (length < 0) {
-		return false;
+		if (cause) {
+			*cause = DescribeReadError(length);
+		}
+		return READ_FAILED;
 	}
 	std::string buffer(static_cast<size_t>(length), '\0');
-	if (length > 0 && mz_zip_reader_entry_save_buffer(impl->reader, &buffer[0], length) != MZ_OK) {
-		return false;
+	if (length > 0) {
+		int32_t err = mz_zip_reader_entry_save_buffer(impl->reader, &buffer[0], length);
+		if (err != MZ_OK) {
+			if (cause) {
+				*cause = DescribeReadError(err);
+			}
+			return READ_FAILED;
+		}
 	}
 	out.swap(buffer);
-	return true;
+	return READ_OK;
 }
 
 } // namespace panduck

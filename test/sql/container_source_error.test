@@ -1,0 +1,45 @@
+# name: test/sql/container_source_error.test
+# description: a transport failure in a container read names its cause, not "not a readable ZIP archive" (#135)
+# group: [sql]
+
+#
+# THE BUG. FileHandleSource::Read must swallow a throw (ByteSource::Read cannot
+# throw), so a failed read became a short read, the ZIP looked corrupt, and the
+# user saw "not a readable ZIP archive" for a permissions or network failure.
+#
+# THE TRIGGER IS A DIRECTORY, so this runs on every runner with no network.
+# DuckDB opens it, reports a size above zero, and then fails the first positional
+# read (EISDIR). That is the same shape as an S3 403 or a connection reset: the
+# open and the size work, and the read throws.
+#
+# The wanted text is "could not read", which names the transport step. The old
+# text, "not a readable ZIP archive", names the archive, and the archive is fine.
+#
+
+require panduck
+
+# Windows cannot open a directory as a file, so the trigger below fails at the
+# open there ("file not found") and never reaches the read.
+require notwindows
+
+statement error
+SELECT * FROM read_docx_blocks('test/fixtures');
+----
+read_docx_blocks: could not read test/fixtures
+
+statement error
+SELECT * FROM read_odt_blocks('test/fixtures');
+----
+read_odt_blocks: could not read test/fixtures
+
+statement error
+SELECT * FROM read_epub_blocks('test/fixtures');
+----
+read_epub_blocks: could not read test/fixtures
+
+# A real corrupt archive keeps its old verdict: the source did not fail, so the
+# container status still decides.
+statement error
+SELECT * FROM read_docx_blocks('test/fixtures/pandoc_outlinelevel.rtf');
+----
+not a readable ZIP archive

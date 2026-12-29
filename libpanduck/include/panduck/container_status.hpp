@@ -64,7 +64,11 @@ struct ContainerStatus {
 		MANIFEST_ROOT_MISSING,
 		//! `member` nests elements deeper than the reader walks (`detail` is the limit, as
 		//! text). EPUB only today: a deeper walk would overflow the stack.
-		NESTING_TOO_DEEP
+		NESTING_TOO_DEEP,
+		//! The byte source failed while it was read (a remote 403, a connection
+		//! reset). `detail` holds the source's message. Distinct from NOT_A_ZIP,
+		//! which only says the bytes did not parse.
+		SOURCE_FAILED
 	};
 
 	Code code = OK;
@@ -81,6 +85,13 @@ struct ContainerStatus {
 	static ContainerStatus NotAZip() {
 		ContainerStatus s;
 		s.code = NOT_A_ZIP;
+		return s;
+	}
+
+	static ContainerStatus SourceFailed(const std::string &detail) {
+		ContainerStatus s;
+		s.code = SOURCE_FAILED;
+		s.detail = detail;
 		return s;
 	}
 

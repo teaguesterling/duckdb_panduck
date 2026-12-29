@@ -236,8 +236,9 @@ unique_ptr<FileHandle> OpenFileThroughVFS(ClientContext &context, const std::str
 //!
 //! The division is unchanged by this class: the CORE reports failure through
 //! ContainerStatus and the TAIL raises. A read that fails becomes 0 bytes, miniz
-//! fails to open or fails to inflate, the core reports, and the reader raises the
-//! same exception callers have always seen.
+//! fails to open or fails to inflate, and the core reports. The failure's message
+//! is kept on the source (Failed(), Error()), and the tail raises it in place of
+//! the container verdict, so a transport failure is not called a bad ZIP.
 class FileHandleSource : public ::panduck::ByteSource {
 public:
 	//! `handle` must outlive this source, and the source must outlive anything

@@ -26,7 +26,7 @@ IO Error: read_epub_blocks: OEBPS/c2.xhtml in test/fixtures/malformed/epub_part_
 statement error
 SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed/epub_part_lying.epub');
 ----
-the data does not match the size or CRC its header declares
+more data than the size its header declares
 
 # A spine entry naming a member the archive lacks still skips: the other chapter reads.
 query I

@@ -300,15 +300,18 @@ bool ZipContainer::Read(const char *member, std::string &out) {
 
 namespace {
 
-// minizip-ng's code as words a message can carry. The CRC and data codes are what a
-// member whose declared size is wrong produces: the stream inflates to a different
-// length than the header says, so the check at the end of the member fails.
+// minizip-ng's code as words a message can carry. A member whose declared size is
+// wrong gives MZ_WRITE_ERROR (more data than declared, measured on epub_part_lying*.epub)
+// or MZ_CRC_ERROR (a different length or content than declared).
 std::string DescribeReadError(int32_t err) {
 	switch (err) {
 	case MZ_CRC_ERROR:
 		return "checksum mismatch: the data does not match the size or CRC its header declares";
 	case MZ_DATA_ERROR:
 		return "corrupt compressed data";
+	case MZ_WRITE_ERROR:
+		// A listed size smaller than the data: the output buffer, sized from the header, fills first.
+		return "the member holds more data than the size its header declares";
 	case MZ_BUF_ERROR:
 		return "the data does not fit the size its header declares";
 	case MZ_SUPPORT_ERROR:

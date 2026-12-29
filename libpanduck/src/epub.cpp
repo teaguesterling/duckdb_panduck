@@ -1442,9 +1442,18 @@ std::vector<EpubBlock> ParseEpubFile(ByteSource &source, ContainerStatus &status
 	std::vector<EpubBlock> blocks;
 	for (auto &doc_path : documents) {
 		std::string doc_xml;
-		if (!zip.Read(doc_path.c_str(), doc_xml)) {
+		std::string cause;
+		auto read = zip.ReadMember(doc_path.c_str(), doc_xml, &cause);
+		if (read == ::panduck::ZipContainer::READ_MISSING) {
 			continue; // a spine entry naming a missing member is the book's bug, not
 			          // ours
+		}
+		if (read == ::panduck::ZipContainer::READ_FAILED) {
+			// A member that IS listed but will not extract is a damaged file, and
+			// skipping it hands the reader a book with a chapter silently gone
+			// (duckeye#74). Say so, with the part and the cause.
+			status = ContainerStatus::PartUnreadable(doc_path, cause);
+			return std::vector<EpubBlock>();
 		}
 		pugi::xml_document content;
 		// A CHAPTER that is not well-formed is repaired, or read as text, rather

@@ -1,0 +1,35 @@
+# name: test/sql/epub_part_fail.test
+# description: read_epub_blocks() raises on a spine part that fails to extract; a missing part still skips
+# group: [sql]
+
+#
+# WHY THIS MATTERS (duckeye#74). A spine part that is listed in the archive but whose bytes
+# do not extract used to be skipped like a missing one, so a damaged book read as a book with
+# a chapter gone, exit 0, no message. docx and odt already raise for the same damage.
+# Only a part the archive does not list is the book's own bug, and still skips.
+# Fixtures: test/fixtures/make_epub_part_fail_epub.py. c2.xhtml declares 2000 bytes in its
+# headers and holds 3 MiB, in an ordinary zip and in a zip64 one.
+
+require panduck
+
+statement error
+SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed/epub_part_lying.epub');
+----
+IO Error: read_epub_blocks: OEBPS/c2.xhtml in test/fixtures/malformed/epub_part_lying.epub could not be extracted:
+
+statement error
+SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed/epub_part_lying64.epub');
+----
+IO Error: read_epub_blocks: OEBPS/c2.xhtml in test/fixtures/malformed/epub_part_lying64.epub could not be extracted:
+
+# The cause is in the message, not only the part.
+statement error
+SELECT count(*) FROM read_epub_blocks('test/fixtures/malformed/epub_part_lying.epub');
+----
+more data than the size its header declares
+
+# A spine entry naming a member the archive lacks still skips: the other chapter reads.
+query I
+SELECT count(*) > 0 FROM read_epub_blocks('test/fixtures/malformed/epub_part_missing.epub');
+----
+true

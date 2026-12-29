@@ -79,6 +79,22 @@ public:
 	//! for the document body, so the caller decides which.
 	bool Read(const char *member, std::string &out);
 
+	//! Why a member read did not produce bytes. `Read` folds the last two together.
+	enum ReadResult {
+		READ_OK = 0,
+		//! No member of that name: the archive's directory does not list it.
+		READ_MISSING,
+		//! The member is listed but its bytes did not extract: the declared size
+		//! disagrees with the data, the data is corrupt, or the CRC does not match.
+		READ_FAILED
+	};
+
+	//! `Read`, but a missing member and a member that fails to extract are told
+	//! apart. On READ_FAILED, `cause` (when not null) gets a short reason for a
+	//! message. The two cases need different answers from a caller: a missing
+	//! optional part is normal, an unreadable one is a damaged file.
+	ReadResult ReadMember(const char *member, std::string &out, std::string *cause);
+
 private:
 	//! Shared by both constructors: installs a minizip-ng stream over
 	//! `source` and reads the central directory. Never throws; sets `IsOpen()`.

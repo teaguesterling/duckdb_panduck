@@ -49,8 +49,11 @@ def deflate(data):
 
 def build(c2, declared_c2, zip64):
     """c2 is the bytes really compressed (None = member absent); declared_c2 the size claimed."""
-    members = [("META-INF/container.xml", CONTAINER, len(CONTAINER)), ("OEBPS/content.opf", OPF, len(OPF)),
-               ("OEBPS/c1.xhtml", C1, len(C1))]
+    members = [
+        ("META-INF/container.xml", CONTAINER, len(CONTAINER)),
+        ("OEBPS/content.opf", OPF, len(OPF)),
+        ("OEBPS/c1.xhtml", C1, len(C1)),
+    ]
     if c2 is not None:
         members.append(("OEBPS/c2.xhtml", c2, declared_c2))
     out, central = bytearray(), bytearray()
@@ -63,8 +66,26 @@ def build(c2, declared_c2, zip64):
         off = len(out)
         out += struct.pack("<IHHHHHIIIHH", 0x04034B50, ver, 0, 8, DOS_TIME, DOS_DATE, crc, csz, usz, len(n), len(extra))
         out += n + extra + comp
-        central += struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, ver, ver, 0, 8, DOS_TIME, DOS_DATE, crc, csz, usz,
-                               len(n), len(extra), 0, 0, 0, 0, off)
+        central += struct.pack(
+            "<IHHHHHHIIIHHHHHII",
+            0x02014B50,
+            ver,
+            ver,
+            0,
+            8,
+            DOS_TIME,
+            DOS_DATE,
+            crc,
+            csz,
+            usz,
+            len(n),
+            len(extra),
+            0,
+            0,
+            0,
+            0,
+            off,
+        )
         central += n + extra
     cd = len(out)
     out += central
@@ -73,9 +94,11 @@ def build(c2, declared_c2, zip64):
 
 
 def main():
-    cases = {"epub_part_lying.epub": build(C2_REAL, 2000, False),
-             "epub_part_lying64.epub": build(C2_REAL, 2000, True),
-             "epub_part_missing.epub": build(None, 0, False)}
+    cases = {
+        "epub_part_lying.epub": build(C2_REAL, 2000, False),
+        "epub_part_lying64.epub": build(C2_REAL, 2000, True),
+        "epub_part_missing.epub": build(None, 0, False),
+    }
     for fname, data in cases.items():
         (OUT / fname).write_bytes(data)
         print(f"wrote {fname}: {len(data)} bytes")

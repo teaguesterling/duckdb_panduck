@@ -1,0 +1,30 @@
+# name: test/sql/docx_empty_content.test
+# description: read_docx_blocks() -- an empty value is '' and an absent one is NULL (#107)
+# group: [sql]
+
+require panduck
+
+# AN IMAGE WHOSE descr IS "" HAS ALT TEXT, AND THE TEXT IS ''. Word writes descr="" on
+# purpose, to mark a decorative image. The attribute was written, so the field is present;
+# only its text is empty. NULL here would say "no alt text was given", which is what an
+# image with no descr attribute says. A reader that checks for decorative images needs both.
+# alt_text.docx: case "empty" has descr="" and title=""; "none" has neither.
+query IT
+SELECT element_order, content IS NULL FROM read_docx_blocks('test/fixtures/alt_text.docx')
+WHERE element_type = 'image' AND element_order IN (11, 14) ORDER BY element_order
+----
+11	true
+14	false
+
+query T
+SELECT content = '' FROM read_docx_blocks('test/fixtures/alt_text.docx')
+WHERE element_type = 'image' AND element_order = 14
+----
+true
+
+# A paragraph that holds an image has no text of its own: its content stays NULL.
+query I
+SELECT count(*) FROM read_docx_blocks('test/fixtures/alt_text.docx')
+WHERE element_type = 'paragraph' AND content IS NULL
+----
+8

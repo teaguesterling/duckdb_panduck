@@ -829,6 +829,11 @@ static void ProcessPandocBlockVal(yyjson_val *block_val, int32_t &order, vector<
 			yyjson_arr_foreach(lineblock_lines, pidx, pmax, pline) {
 				int32_t probe_order = 0;
 				vector<Value> probe;
+				// The probe only asks "is this line more than text?". A Note is more than text
+				// either way, so the probe never needs a note's blocks flattened -- and with
+				// panduck_note_blocks on, it would do that work a second time at every nesting
+				// level: Note[LineBlock[Note[...]]] doubled per level (#140).
+				PandocNoteBlocksScope probe_scope(false);
 				PandocInlineConvert::ConvertPandocInlinesValToDbInlines(pline, effective_level + 1, probe_order, probe,
 				                                                        depth);
 				if (!InlinesAreTextOnly(probe)) {
@@ -1096,6 +1101,9 @@ static int32_t GetElementLevel(const Value &element) {
 //! run exactly as before. `open_notes` holds the levels of the notes the run is inside; the
 //! caller keeps it across rows.
 static bool ContinuesInlineRun(const Value &row, vector<int32_t> &open_notes) {
+	if (row.IsNull()) {
+		return true;
+	}
 	const int32_t level = GetElementLevel(row);
 	while (!open_notes.empty() && open_notes.back() >= level) {
 		open_notes.pop_back();
@@ -1112,7 +1120,7 @@ static bool ContinuesInlineRun(const Value &row, vector<int32_t> &open_notes) {
 
 static bool RunHoldsBlock(const vector<Value> &run) {
 	for (auto &row : run) {
-		if (GetElementStringField(row, DuckBlockTypes::KIND_IDX) == DuckBlockTypes::KIND_BLOCK) {
+		if (!row.IsNull() && GetElementStringField(row, DuckBlockTypes::KIND_IDX) == DuckBlockTypes::KIND_BLOCK) {
 			return true;
 		}
 	}
@@ -1838,6 +1846,10 @@ static void ConvertContainerChildrenToPandocVal(yyjson_mut_doc *doc, const vecto
 	// CHILD instead, which this walk emits as `Para` further down. That pair is
 	// what carries tight-vs-loose now that `plain` no longer appears in leaf
 	// position.
+	// Rows up to here are blocks nested under a note in this container's own inline run
+	// (#140). They are exported inside that note, so the walk below must step over them
+	// instead of emitting them a second time -- and, in nested containers, again at every level.
+	idx_t run_end = 0;
 	{
 		auto own_content = GetElementStringField(blocks_list[start_idx], DuckBlockTypes::CONTENT_IDX);
 		if (!own_content.empty()) {
@@ -1856,11 +1868,19 @@ static void ConvertContainerChildrenToPandocVal(yyjson_mut_doc *doc, const vecto
 			}
 			yyjson_mut_obj_add_val(doc, plain_obj, "c", inl_arr);
 			yyjson_mut_arr_add_val(child_blocks_arr, plain_obj);
+			vector<Value> own_run;
+			vector<int32_t> own_open_notes;
+			idx_t k = start_idx + 1;
+			for (; k < blocks_list.size() && ContinuesInlineRun(blocks_list[k], own_open_notes); k++) {
+				own_run.push_back(blocks_list[k]);
+			}
+			if (RunHoldsBlock(own_run)) {
+				run_end = k;
+			}
 		}
 	}
 
 	idx_t j = start_idx + 1;
-	idx_t run_end = 0;
 	while (j < blocks_list.size()) {
 		auto &child = blocks_list[j];
 		if (child.IsNull() || j < run_end) {
@@ -2908,6 +2928,13 @@ yyjson_mut_val *PandocBlockConvert::ConvertDbBlocksToPandocVal(yyjson_mut_doc *d
 	// would recurse here without CheckPandocDepth ever seeing it. This counter is the
 	// shared budget (#140).
 	static thread_local idx_t note_export_depth = 0;
+	// A nested note restarts BuildBlocksJson's own depth count, so nesting is capped here as
+	// well, at a quarter of the shared budget: with up to PANDOC_MAX_NESTING_DEPTH frames
+	// inside each level, the product stays bounded.
+	if (note_export_depth >= idx_t(PANDOC_MAX_NESTING_DEPTH / 4)) {
+		throw InvalidInputException("Pandoc AST conversion exceeded the maximum footnote nesting depth of %d",
+		                            PANDOC_MAX_NESTING_DEPTH / 4);
+	}
 	struct DepthGuard {
 		DepthGuard() {
 			++note_export_depth;

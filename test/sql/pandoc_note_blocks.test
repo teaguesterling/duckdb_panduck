@@ -46,12 +46,12 @@ ORDER BY element_order;
 inline	note	2	(empty)
 block	paragraph	3	first
 block	paragraph	3	second
-block	code_block	3	x = 1
+block	code	3	x = 1
 block	list	3	(empty)
 block	list_item	4	item
 
 query I
-SELECT attributes['language'] FROM read_pandoc_blocks_string(note_ast()) WHERE element_type = 'code_block';
+SELECT attributes['language'] FROM read_pandoc_blocks_string(note_ast()) WHERE element_type = 'code';
 ----
 python
 

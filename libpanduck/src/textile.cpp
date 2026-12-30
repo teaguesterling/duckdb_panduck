@@ -109,6 +109,8 @@ void PushWrapped(std::vector<TxInline> &out, const char *type, const std::string
 	TxInline node;
 	node.element_type = type;
 	node.level = level;
+	// An empty code span (`@@`) was written, so its text is '' and not absent (#107).
+	node.content_present = std::string(type) == DuckBlockVocabulary::INLINE_CODE;
 	std::vector<TxInline> children;
 	ParseInlines(inner, level + 1, children);
 	// Spec 6.0's content rule: a wrapper whose only child is plain text carries

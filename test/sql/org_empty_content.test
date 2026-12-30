@@ -1,0 +1,19 @@
+# name: test/sql/org_empty_content.test
+# description: read_org_blocks() -- an empty code body is '' and an absent field is NULL (#107)
+# group: [sql]
+
+require panduck
+
+# AN EMPTY CODE BLOCK WAS WRITTEN, SO ITS BODY IS '', NOT NULL.
+query TTT
+SELECT element_type, content IS NULL, content = '' FROM read_org_blocks_string(
+  E'#+BEGIN_SRC python\n#+END_SRC\n\nAfter.\n') WHERE element_type = 'code'
+----
+code	false	true
+
+# ABSENT STAYS NULL: a list carries items and no text of its own.
+query TT
+SELECT element_type, content IS NULL FROM read_org_blocks_string(
+  E'- a\n- b\n') WHERE element_type = 'list'
+----
+list	true

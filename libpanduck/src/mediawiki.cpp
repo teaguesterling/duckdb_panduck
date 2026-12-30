@@ -226,6 +226,7 @@ void ParseInlines(const std::string &s, int level, std::vector<MwInline> &out) {
 				MwInline node;
 				node.element_type = DuckBlockVocabulary::INLINE_CODE;
 				node.content = s.substr(i + 6, close - i - 6);
+				node.content_present = true; // `<code></code>` is '' and not absent (#107)
 				node.level = level;
 				out.push_back(node);
 				i = close + 7;

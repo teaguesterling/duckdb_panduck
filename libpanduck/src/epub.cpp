@@ -387,7 +387,14 @@ void AppendRun(std::vector<Run> &runs, const RunFormat &fmt, const std::string &
 		runs.back().text += text;
 		return;
 	}
-	runs.push_back(Run {fmt, text, href, src});
+	// Members are set by name: the default initializer on text_present makes Run a
+	// non-aggregate under C++11, which libpanduck builds with, so Run {...} is refused.
+	Run run;
+	run.fmt = fmt;
+	run.text = text;
+	run.href = href;
+	run.src = src;
+	runs.push_back(std::move(run));
 }
 
 //! The `src` of an <img>, resolved against the content document unless it is a URL or a data URI.
@@ -446,8 +453,12 @@ void CollectRuns(const pugi::xml_node &node, const RunFormat &inherited, const s
 			// deliberately NOT resolved: a link may point outside the book and
 			// carries a #fragment that resolution would drop, so it is reported
 			// exactly as authored.
-			runs.push_back(Run {inherited, child.attribute("alt").value(), std::string(), ImageSrc(child, base_dir),
-			                    static_cast<bool>(child.attribute("alt"))});
+			Run img;
+			img.fmt = inherited;
+			img.text = child.attribute("alt").value();
+			img.src = ImageSrc(child, base_dir);
+			img.text_present = static_cast<bool>(child.attribute("alt"));
+			runs.push_back(std::move(img));
 			continue;
 		}
 		std::string child_href = href;

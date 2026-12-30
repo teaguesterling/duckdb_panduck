@@ -328,6 +328,8 @@ struct Run {
 	RunFormat fmt;
 	std::string text;
 	std::string href, src;
+	//! An image whose alt attribute was written, even as alt="" (#107).
+	bool text_present = false;
 };
 
 //! Resolve the formatting a start tag contributes: the element's own semantics,
@@ -444,7 +446,8 @@ void CollectRuns(const pugi::xml_node &node, const RunFormat &inherited, const s
 			// deliberately NOT resolved: a link may point outside the book and
 			// carries a #fragment that resolution would drop, so it is reported
 			// exactly as authored.
-			runs.push_back(Run {inherited, child.attribute("alt").value(), std::string(), ImageSrc(child, base_dir)});
+			runs.push_back(Run {inherited, child.attribute("alt").value(), std::string(), ImageSrc(child, base_dir),
+			                    static_cast<bool>(child.attribute("alt"))});
 			continue;
 		}
 		std::string child_href = href;
@@ -592,6 +595,7 @@ void EmitBlock(const pugi::xml_node &node, const std::string &element_type, int 
 		for (auto &r : runs) {
 			EpubInline inl;
 			inl.content = r.text;
+			inl.content_present = r.text_present;
 			inl.href = r.href;
 			inl.src = r.src;
 			inl.element_type = !r.src.empty()    ? DuckBlockVocabulary::INLINE_IMAGE
@@ -733,6 +737,7 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 				}
 			}
 			block.content = text;
+			block.content_present = true;
 			// The <code> child's class is the cleaner one: pandoc puts numberSource and
 			// numberLines on the <pre>.
 			block.language = LanguageFromClass(child.child("code").attribute("class").value());
@@ -748,6 +753,7 @@ void WalkBlocks(const pugi::xml_node &node, const DocContext &ctx, std::vector<E
 			block.element_type = DuckBlockVocabulary::TYPE_IMAGE;
 			block.level = depth;
 			block.content = child.attribute("alt").value();
+			block.content_present = static_cast<bool>(child.attribute("alt"));
 			block.src = ImageSrc(child, ctx.base_dir);
 			out.push_back(std::move(block));
 		} else if (tag == "ul" || tag == "ol" || tag == "dl") {
@@ -1535,7 +1541,8 @@ std::vector<Block> ReadEpub(ByteSource &source, ContainerStatus &status) {
 		Block row;
 		row.kind = block.kind.empty() ? DuckBlockVocabulary::KIND_BLOCK : block.kind;
 		row.element_type = block.element_type;
-		row.content = block.content;
+		// '' where the source wrote an empty value, NULL only where it wrote none (#107).
+		row.content = block.content.empty() && !block.content_present ? NullableString::Null() : block.content;
 		// ENCODING SET EXPLICITLY, not defaulted, and DERIVED FROM EPUB'S OWN BIND.
 		// EpubRow declared `std::string encoding = DuckBlockTypes::ENCODING_TEXT;`
 		// -- with a comment saying so, because column 4 emitted that as a hardcoded
@@ -1614,7 +1621,7 @@ std::vector<Block> ReadEpub(ByteSource &source, ContainerStatus &status) {
 			child.encoding = DuckBlockVocabulary::ENCODING_TEXT;
 			child.kind = DuckBlockVocabulary::KIND_INLINE;
 			child.element_type = inl.element_type;
-			child.content = inl.content;
+			child.content = inl.content.empty() && !inl.content_present ? NullableString::Null() : inl.content;
 			child.level = block_level + 1;
 			child.element_order = order++;
 			// href AND src ARE SEPARATE FIELDS on EpubInline, not an attributes map --

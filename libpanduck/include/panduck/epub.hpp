@@ -46,6 +46,9 @@ namespace epub {
 struct EpubInline {
 	std::string element_type;
 	std::string content;
+	//! True when the source wrote the field, even as an empty string (#107). Left
+	//! false, an empty `content` means the field is absent and the row reads NULL.
+	bool content_present = false;
 	std::string href; //!< set for links
 	std::string src;  //!< set for images
 };
@@ -71,8 +74,10 @@ struct EpubBlock {
 	std::string element_type; //!< heading, paragraph, list_item, blockquote, div,
 	                          //!< code, hr
 	std::string content;      //!< flattened text; empty when inlines are populated
-	int heading_level = 0;    //!< 1-6 for headings, 0 otherwise
-	bool container = false;   //!< true for blocks whose text lives in the blocks that follow
+	//! As on EpubInline: the source wrote the field, so an empty `content` is ''.
+	bool content_present = false;
+	int heading_level = 0;  //!< 1-6 for headings, 0 otherwise
+	bool container = false; //!< true for blocks whose text lives in the blocks that follow
 	//! Structural nesting depth, NOT the heading level. 0 means NULL -- a block
 	//! at the top of the document, owned by no container. `level` IS duck_block's
 	//! containment mechanism: a container's children follow it at level+1 and the

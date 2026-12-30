@@ -31,14 +31,14 @@ void PandocColumns(vector<LogicalType> &types, panduck::BindNames &names) {
 	names = {"kind", "element_type", "content", "level", "encoding", "attributes", "element_order"};
 }
 
-unique_ptr<FunctionData> BindFromJson(const string &json, vector<LogicalType> &return_types,
+unique_ptr<FunctionData> BindFromJson(ClientContext &context, const string &json, vector<LogicalType> &return_types,
                                       panduck::BindNames &names) {
 	PandocColumns(return_types, names);
 	auto result = make_uniq<PandocBindData>();
 	// The converter's own entry point, reached in C++ rather than through a SQL
 	// name -- which is what lets panduck expose this without registering a name
 	// upstream owns.
-	PandocBlockConvert::ConvertPandocAstToBlocks(json, result->blocks);
+	PandocBlockConvert::ConvertPandocAstToBlocks(json, result->blocks, PandocBlockConvert::NoteBlocksSetting(context));
 	return std::move(result);
 }
 
@@ -47,13 +47,13 @@ unique_ptr<FunctionData> PandocFileBind(ClientContext &context, TableFunctionBin
 	readers::RequireReaderEnabled(context, "pandoc");
 	auto path = input.inputs[0].GetValue<string>();
 	auto json = readers::ReadFileThroughVFS(context, path, "read_pandoc_blocks");
-	return BindFromJson(json, return_types, names);
+	return BindFromJson(context, json, return_types, names);
 }
 
 unique_ptr<FunctionData> PandocStringBind(ClientContext &context, TableFunctionBindInput &input,
                                           vector<LogicalType> &return_types, panduck::BindNames &names) {
 	readers::RequireReaderEnabled(context, "pandoc");
-	return BindFromJson(input.inputs[0].GetValue<string>(), return_types, names);
+	return BindFromJson(context, input.inputs[0].GetValue<string>(), return_types, names);
 }
 
 //! Unpack each duck_block STRUCT into the flat columns every panduck reader
@@ -115,7 +115,8 @@ static void PandocAstToBlocksFun(DataChunk &args, ExpressionState &state, Vector
 			continue;
 		}
 		vector<Value> blocks;
-		PandocBlockConvert::ConvertPandocAstToBlocks(json_text[idx].GetString(), blocks);
+		PandocBlockConvert::ConvertPandocAstToBlocks(json_text[idx].GetString(), blocks,
+		                                             PandocBlockConvert::NoteBlocksSetting(context));
 		result.SetValue(i, Value::LIST(DuckBlockTypes::DuckBlockType(), blocks));
 	}
 }

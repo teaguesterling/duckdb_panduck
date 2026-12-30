@@ -36,6 +36,38 @@ inline void CheckPandocDepth(idx_t depth) {
 	}
 }
 
+// ----------------------------------------------------------------------------
+// Conversion options that the two converters share (#140)
+//
+// The block converter and the inline converter call each other: a Para's body
+// goes to the inline side, and with `panduck_note_blocks` on a Note's body goes
+// back to the block side. Their HEADERS stay independent -- each .cpp declares
+// the call it makes -- and anything both must agree on lives here.
+//
+// ONE OPTION, CARRIED IN A THREAD-LOCAL SCOPE rather than as a parameter. The
+// flag is read in exactly one place (the inline converter's Note arm), but that
+// arm sits under twelve recursive calls in each converter, and widening all of
+// those signatures for a bool that is read once is the larger and riskier
+// change. The scope is set by the one public entry point and restored by its
+// destructor, so a throw cannot leave it on.
+// ----------------------------------------------------------------------------
+inline thread_local bool g_pandoc_note_blocks = false;
+
+class PandocNoteBlocksScope {
+public:
+	explicit PandocNoteBlocksScope(bool on) : previous(g_pandoc_note_blocks) {
+		g_pandoc_note_blocks = on;
+	}
+	~PandocNoteBlocksScope() {
+		g_pandoc_note_blocks = previous;
+	}
+	PandocNoteBlocksScope(const PandocNoteBlocksScope &) = delete;
+	PandocNoteBlocksScope &operator=(const PandocNoteBlocksScope &) = delete;
+
+private:
+	bool previous;
+};
+
 // Parse a base-10 integer, returning `def` on empty, malformed, or
 // out-of-range input. std::stoi throws std::invalid_argument /
 // std::out_of_range on such input, which escapes as an unclean error when the

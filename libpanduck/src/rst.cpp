@@ -226,6 +226,7 @@ void ParseInlines(const std::string &s, int level, std::vector<RstInline> &out) 
 			auto close = s.find("``", i + 2);
 			if (close != std::string::npos) {
 				emit(DuckBlockVocabulary::INLINE_CODE, s.substr(i + 2, close - i - 2), std::string());
+				out.back().content_present = true; // an empty literal is '' and not absent (#107)
 				i = close + 2;
 				continue;
 			}

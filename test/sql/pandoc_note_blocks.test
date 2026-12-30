@@ -84,3 +84,71 @@ query I
 SELECT count(*) FROM read_pandoc_blocks_string(note_ast()) WHERE kind = 'block' AND level > 1;
 ----
 0
+
+# ---------------------------------------------------------------------------------------
+# NESTING AND CONTAINER SHAPES, all with the setting ON. Each must keep every word and
+# must END IN A ROW SET OR A CLEAN ERROR, never a crash.
+# ---------------------------------------------------------------------------------------
+statement ok
+SET panduck_note_blocks = true;
+
+statement ok
+CREATE MACRO rt(blocks) AS panduck_blocks_to_pandoc_blocks(panduck_pandoc_ast_to_blocks(blocks));
+
+# k notes nested through a LineBlock; each note also holds a second paragraph "p<i>", so it is
+# not the single-paragraph shape and keeps its blocks.
+statement ok
+CREATE MACRO nested_notes(k) AS (list_reduce(range(k), lambda acc, x: '{"t":"Note","c":[{"t":"LineBlock","c":[[' || acc || ']]},{"t":"Para","c":[{"t":"Str","c":"p' || x::VARCHAR || '"}]}]}', '{"t":"Str","c":"leaf"}'));
+
+statement ok
+CREATE MACRO divs(k, body) AS (list_reduce(range(k), lambda acc, x: '{"t":"Div","c":[["",[],[]],[' || acc || ']]}', body));
+
+# 30 notes nested in notes: import keeps them all, and the round trip loses none of the words.
+query II
+SELECT count(*) FILTER (WHERE element_type = 'note'), count(*) FILTER (WHERE content ~ '^p[0-9]+$')
+FROM read_pandoc_blocks_string('{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Para","c":[' || nested_notes(30) || ']}]}');
+----
+30	30
+
+query I
+SELECT len(regexp_extract_all(rt('[{"t":"Para","c":[' || nested_notes(30) || ']}]'), '"p[0-9]+"'));
+----
+30
+
+# 33 notes is over the export cap (32): an error that names the limit, not a crash.
+statement error
+SELECT rt('[{"t":"Para","c":[' || nested_notes(33) || ']}]');
+----
+footnote nesting depth of 32
+
+# Far past the existing nesting limit of the importer: also a clean error.
+statement error
+SELECT count(*) FROM read_pandoc_blocks_string('{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Para","c":[' || nested_notes(200) || ']}]}');
+----
+maximum nesting depth
+
+# 30 divs around a paragraph that holds a two-paragraph note: nothing is lost or repeated.
+statement ok
+CREATE MACRO div_note() AS '{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"n1"}]},{"t":"Para","c":[{"t":"Str","c":"n2"}]}]}]}';
+
+query I
+SELECT len(regexp_extract_all(rt('[' || divs(30, div_note()) || ']'), '"n[12]"'));
+----
+2
+
+# A note inside a LIST ITEM. The list walk used to skip the note's block rows and write the
+# note back as `Note [Para []]`, losing "na" and "nb".
+query I
+SELECT rt('[{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"x"},{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"na"}]},{"t":"Para","c":[{"t":"Str","c":"nb"}]}]},{"t":"Str","c":"tail"}]},{"t":"Para","c":[{"t":"Str","c":"second"}]}],[{"t":"Plain","c":[{"t":"Str","c":"i2"}]}]]}]');
+----
+[{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"x"},{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"na"}]},{"t":"Para","c":[{"t":"Str","c":"nb"}]}]},{"t":"Str","c":"tail"}]},{"t":"Para","c":[{"t":"Str","c":"second"}]}],[{"t":"Plain","c":[{"t":"Str","c":"i2"}]}]]}]
+
+# A note in a table cell and in a table caption comes back as it went in (the table keeps its
+# own AST for the round trip, so the note rows are not walked).
+query I
+SELECT rt('[{"t":"Table","c":[["",[],[]],[null,[{"t":"Plain","c":[{"t":"Str","c":"cap"},{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"na"}]},{"t":"Para","c":[{"t":"Str","c":"nb"}]}]}]}]],[[{"t":"AlignDefault"},{"t":"ColWidthDefault"}]],[["",[],[]],[]],[[["",[],[]],0,[],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"c"},{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"ca"}]},{"t":"Para","c":[{"t":"Str","c":"cb"}]}]}]}]]]]]]],[["",[],[]],[]]]}]') LIKE '%"na"%"nb"%"ca"%"cb"%';
+----
+true
+
+statement ok
+RESET panduck_note_blocks;

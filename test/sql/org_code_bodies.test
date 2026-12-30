@@ -1,0 +1,34 @@
+# name: test/sql/org_code_bodies.test
+# description: read_org_blocks() -- a code block's body reads as written: text kept, empty is '', never NULL (#107)
+# group: [sql]
+
+require panduck
+
+# A NON-EMPTY AND AN EMPTY CODE BODY IN ONE DOCUMENT: both read as written, in order.
+query TT
+SELECT content IS NULL, content FROM read_org_blocks_string(
+  E'#+BEGIN_SRC python\nx\n#+END_SRC\n\n#+BEGIN_SRC python\n#+END_SRC\n') WHERE element_type = 'code' AND kind = 'block' ORDER BY element_order
+----
+false	x
+false	(empty)
+
+# A src block never closed, with no text: the code block was written, so its body is '' (or the text given), never NULL.
+query TT
+SELECT content IS NULL, content FROM read_org_blocks_string(
+  E'#+BEGIN_SRC python\n') WHERE element_type = 'code' AND kind = 'block'
+----
+false	(empty)
+
+# A src block never closed, with text: the code block was written, so its body is '' (or the text given), never NULL.
+query TT
+SELECT content IS NULL, content FROM read_org_blocks_string(
+  E'#+BEGIN_SRC python\nx\n') WHERE element_type = 'code' AND kind = 'block'
+----
+false	x
+
+# An empty example block: the code block was written, so its body is '' (or the text given), never NULL.
+query TT
+SELECT content IS NULL, content FROM read_org_blocks_string(
+  E'#+BEGIN_EXAMPLE\n#+END_EXAMPLE\n') WHERE element_type = 'code' AND kind = 'block'
+----
+false	(empty)

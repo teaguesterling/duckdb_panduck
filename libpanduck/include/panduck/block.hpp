@@ -25,7 +25,7 @@ namespace panduck {
 //! not available. It is deliberately minimal -- absent-or-present and nothing
 //! else -- because that is the whole distinction the vocabulary needs.
 //!
-//! AND WHY THE DISTINCTION MATTERS. Teague ruled on 2026-10-05 that `''` is a real
+//! AND WHY THE DISTINCTION MATTERS. Ruled on 2026-10-05: `''` is a real
 //! value and NULL means absent: an empty document is a Doc row plus a Text row
 //! whose content is the empty string, and a code block whose body is empty has
 //! content `''`. A list or a rule has no body at all, and its content is NULL.
@@ -90,7 +90,7 @@ struct Block {
 	std::string element_type;
 
 	//! NULLABLE, and the only field that is. NULL means absent; `''` is a real,
-	//! empty value (Teague, 2026-10-05). See the note on Nullable above.
+	//! empty value (ruled 2026-10-05). See the note on Nullable above.
 	NullableString content;
 
 	int32_t level = 0;

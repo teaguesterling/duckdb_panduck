@@ -1,0 +1,61 @@
+# name: test/sql/pandoc_note_blocks_bounds.test
+# description: panduck_note_blocks -- the export of nested notes stays bounded (#140)
+# group: [sql]
+
+require panduck
+
+# WHY THIS EXISTS. Exporting a note that holds block rows copies the note's rows once for each
+# nesting level it sits inside, and the copy of every enclosing level stays alive while the
+# inner one runs. The 32-level cap bounds the stack, not the memory: rows x levels. Rows built
+# by hand (not by the importer, whose own depth cap is 128) reach that shape cheaply.
+# The bound is a budget on the rows held at once, across all levels of one export. Over it,
+# the export ends in an error that names the limit.
+
+statement ok
+SET panduck_note_blocks = true;
+
+statement ok
+CREATE MACRO blk(t, lvl) AS {'kind':'block','element_type':t,'content':'','level':lvl::INTEGER,'encoding':'text','attributes':MAP{}::MAP(VARCHAR,VARCHAR),'element_order':0::INTEGER};
+
+statement ok
+CREATE MACRO inl(t, lvl) AS {'kind':'inline','element_type':t,'content':'','level':lvl::INTEGER,'encoding':'text','attributes':MAP{}::MAP(VARCHAR,VARCHAR),'element_order':0::INTEGER};
+
+# n notes nested in notes; each note holds a chain of d block quotes and then the paragraph
+# that holds the next note. Note i is at level 2+2i, so its rows are those of every note below.
+statement ok
+CREATE MACRO hostile(n, d) AS flatten([[blk('paragraph', 1 + 2 * i), inl('note', 2 + 2 * i)] || [blk('blockquote', 3 + 2 * i + j) for j in range(d)] for i in range(n)]);
+
+# A small shape is well inside the budget and exports.
+query I
+SELECT length(panduck_blocks_to_pandoc_blocks(hostile(8, 20))) > 0;
+----
+true
+
+# 30 notes of 2,000 block quotes: 60,000 rows, but about 900,000 row copies live at the
+# innermost level. The same shape grows with the square of the nesting, so it ends in a
+# clean error rather than in the memory of the machine.
+statement error
+SELECT length(panduck_blocks_to_pandoc_blocks(hostile(30, 2000)));
+----
+note rows held at once
+
+# LEVELS FAR APART. A note's rows are rebased so the shallowest block is level 1; with one row at
+# the smallest level and another at the largest, level - (shallowest - 1) does not fit in 32
+# bits. Hand-built rows can say any level, so the arithmetic must not wrap: the word under the
+# note stays under the note, whatever the two levels are.
+statement ok
+CREATE MACRO extreme_levels(hi) AS [
+  blk('paragraph', -2147483648), inl('note', -2147483647), blk('paragraph', -2147483646), {'kind':'inline','element_type':'text','content':'word','level':hi::INTEGER,'encoding':'text','attributes':MAP{}::MAP(VARCHAR,VARCHAR),'element_order':0::INTEGER}];
+
+query I
+SELECT panduck_blocks_to_pandoc_blocks(extreme_levels(2147483647));
+----
+[{"t":"Para","c":[{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"word"}]}]}]}]
+
+query I
+SELECT panduck_blocks_to_pandoc_blocks(extreme_levels(-2147483645));
+----
+[{"t":"Para","c":[{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"word"}]}]}]}]
+
+statement ok
+RESET panduck_note_blocks;

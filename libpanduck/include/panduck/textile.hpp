@@ -16,6 +16,9 @@ namespace textile {
 struct TxInline {
 	std::string element_type;
 	std::string content;
+	//! True when the source wrote the field, even as an empty string (#107). Left
+	//! false, an empty `content` means the field is absent and the row reads NULL.
+	bool content_present = false;
 	std::map<std::string, std::string> attributes;
 	int level = 2;
 };
@@ -24,6 +27,8 @@ struct TxBlock {
 	std::string kind; //!< empty means `block`
 	std::string element_type;
 	std::string content;
+	//! As on the inline: the source wrote the field, so an empty `content` is ''.
+	bool content_present = false;
 	std::string encoding; //!< table: 'json'. raw: 'html'.
 	std::map<std::string, std::string> attributes;
 	int level = 1;

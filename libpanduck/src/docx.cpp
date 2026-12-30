@@ -647,7 +647,12 @@ std::vector<DocxBlock> ParseDocxFile(ByteSource &source, ContainerStatus &status
 			    runs.back().fmt.ElementType() == fmt.ElementType()) {
 				runs.back().text += text;
 			} else {
-				runs.push_back(Run {fmt, text});
+				// By name, not Run {fmt, text}: the default initializer on alt_present makes
+				// Run a non-aggregate under C++11, which libpanduck builds with.
+				Run run;
+				run.fmt = fmt;
+				run.text = text;
+				runs.push_back(std::move(run));
 			}
 		};
 
@@ -836,8 +841,12 @@ std::vector<DocxBlock> ParseDocxFile(ByteSource &source, ContainerStatus &status
 			block.content = trimmed;
 		} else {
 			for (auto &r : runs) {
-				block.inlines.push_back(DocxInline {r.special_type.empty() ? r.fmt.ElementType() : r.special_type,
-				                                    r.alt.empty() ? r.text : r.alt, r.attrs, r.alt_present});
+				DocxInline inl;
+				inl.element_type = r.special_type.empty() ? r.fmt.ElementType() : r.special_type;
+				inl.content = r.alt.empty() ? r.text : r.alt;
+				inl.attributes = r.attrs;
+				inl.content_present = r.alt_present;
+				block.inlines.push_back(std::move(inl));
 			}
 		}
 		blocks.push_back(std::move(block));

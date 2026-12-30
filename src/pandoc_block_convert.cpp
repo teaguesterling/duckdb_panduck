@@ -3608,7 +3608,7 @@ void PandocBlockConvert::RegisterCanonicalNames(ExtensionLoader &loader) {
 }
 
 void PandocBlockConvert::Register(ExtensionLoader &loader) {
-	// OPT-IN, OFF BY DEFAULT (#140; Teague, 2026-12-29). With it off every row is the row
+	// OPT-IN, OFF BY DEFAULT (#140). With it off every row is the row
 	// v0.17.0 gave. A SETTING because that is how every other panduck option reaches a
 	// reader (panduck_enabled_readers, panduck_disabled_readers, ...): it needs no new
 	// parameter on read_panduck_doc or the doc_* functions, and it reaches all of them.

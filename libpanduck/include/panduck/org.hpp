@@ -19,6 +19,9 @@ struct OrgInline {
 	std::string element_type; //!< text, bold, italic, underline, code,
 	                          //!< strikethrough, link
 	std::string content;
+	//! True when the source wrote the field, even as an empty string (#107). Left
+	//! false, an empty `content` means the field is absent and the row reads NULL.
+	bool content_present = false;
 	std::string href; //!< link only
 	int level = 2;
 };
@@ -29,6 +32,8 @@ struct OrgBlock {
 	std::string key; //!< `value` only: the field name, in pandoc's namespace
 	std::string element_type;
 	std::string content;
+	//! As on the inline: the source wrote the field, so an empty `content` is ''.
+	bool content_present = false;
 	std::string list_type; //!< list only: DuckBlockVocabulary::LIST_TYPE_*
 	std::string role;      //!< list_item only: term / definition
 	std::string language;  //!< code only

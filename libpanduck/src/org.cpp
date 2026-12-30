@@ -437,6 +437,7 @@ private:
 		OrgBlock b;
 		b.element_type = DuckBlockVocabulary::TYPE_CODE;
 		b.content = body;
+		b.content_present = true;
 		b.level = Depth();
 		if (name == "SRC" && !arg.empty()) {
 			// `#+BEGIN_EXAMPLE` gets NO language: pandoc gives it the class
@@ -573,7 +574,8 @@ std::vector<Block> ReadOrg(const std::string &src) {
 		Block row;
 		row.kind = block.kind.empty() ? DuckBlockVocabulary::KIND_BLOCK : block.kind;
 		row.element_type = block.element_type;
-		row.content = block.content;
+		// '' where the source wrote an empty value, NULL only where it wrote none (#107).
+		row.content = block.content.empty() && !block.content_present ? NullableString::Null() : block.content;
 		// ENCODING SET EXPLICITLY, not defaulted. OrgRow defaulted this field to
 		// ENCODING_TEXT and the loop only overrode it when the block carried one
 		// (`if (!block.encoding.empty())`); panduck::Block defaults it to empty,
@@ -622,7 +624,7 @@ std::vector<Block> ReadOrg(const std::string &src) {
 			child.encoding = DuckBlockVocabulary::ENCODING_TEXT;
 			child.kind = DuckBlockVocabulary::KIND_INLINE;
 			child.element_type = inl.element_type;
-			child.content = inl.content;
+			child.content = inl.content.empty() && !inl.content_present ? NullableString::Null() : inl.content;
 			child.level = inl.level > 0 ? inl.level : block_level + 1;
 			child.element_order = order++;
 			if (!inl.href.empty()) {

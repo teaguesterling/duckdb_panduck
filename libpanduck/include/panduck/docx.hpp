@@ -38,6 +38,9 @@ struct DocxInline {
 	//! `image`: src, and title when the image has one; `content` is the alt text.
 	//! `note`: nothing today, the body is the content.
 	std::map<std::string, std::string> attributes;
+	//! True when the source wrote `content`, even as an empty string (#107). Left
+	//! false, an empty `content` means the field is absent and the row reads NULL.
+	bool content_present = false;
 };
 
 struct DocxBlock {

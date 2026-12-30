@@ -1,0 +1,86 @@
+# name: test/sql/pandoc_note_blocks.test
+# description: panduck_note_blocks -- opt-in, a pandoc Note keeps its BLOCKS as nested block rows (#140)
+# group: [sql]
+
+require panduck
+
+# WHY THIS EXISTS. Pandoc's `Note` holds BLOCKS. By default panduck flattens a note's
+# paragraphs into the note's inline children (#97), which is lossless for ONE paragraph and
+# loses the boundaries for several paragraphs, a CodeBlock or a list. The repo owner ruled
+# on 2026-10-10 that a block inside an inline is non-conforming but NOT forbidden, and on
+# 2026-12-29 that keeping the structure is OPT-IN. So: off by default, and with the setting
+# off every row is the row v0.17.0 gave.
+#
+# duck_block_utils' validator has no rule relating a child's kind to its parent's, so the
+# conformance job cannot see this shape either way. THIS FILE is the assertion that pins
+# where a block under an inline is allowed: only under a `note`, and only with the setting on.
+
+# One note with two paragraphs, a code block and a list.
+statement ok
+CREATE MACRO note_ast() AS '{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"before"},{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"first"}]},{"t":"Para","c":[{"t":"Str","c":"second"}]},{"t":"CodeBlock","c":[["",["python"],[]],"x = 1"]},{"t":"BulletList","c":[[{"t":"Plain","c":[{"t":"Str","c":"item"}]}]]}]}]}]}';
+
+statement ok
+CREATE MACRO note_blocks_only() AS '[{"t":"Para","c":[{"t":"Str","c":"before"},{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"first"}]},{"t":"Para","c":[{"t":"Str","c":"second"}]},{"t":"CodeBlock","c":[["",["python"],[]],"x = 1"]},{"t":"BulletList","c":[[{"t":"Plain","c":[{"t":"Str","c":"item"}]}]]}]}]}]';
+
+# DEFAULT OFF: no block row sits under an inline, and the boundary is recorded as block_count.
+query I
+SELECT count(*) FROM read_pandoc_blocks_string(note_ast()) WHERE kind = 'block' AND level > 1;
+----
+0
+
+query I
+SELECT attributes['block_count'] FROM read_pandoc_blocks_string(note_ast()) WHERE element_type = 'note';
+----
+4
+
+# ON: the note's children are real blocks, one level below the note.
+statement ok
+SET panduck_note_blocks = true;
+
+query IIII
+SELECT kind, element_type, level, coalesce(content, '<NULL>')
+FROM read_pandoc_blocks_string(note_ast())
+WHERE level >= 2 AND element_type NOT IN ('text', 'space')
+ORDER BY element_order;
+----
+inline	note	2	(empty)
+block	paragraph	3	first
+block	paragraph	3	second
+block	code_block	3	x = 1
+block	list	3	(empty)
+block	list_item	4	item
+
+query I
+SELECT attributes['language'] FROM read_pandoc_blocks_string(note_ast()) WHERE element_type = 'code_block';
+----
+python
+
+# A block_count is a record of a LOSS. Nothing is lost now, so it is not written.
+query I
+SELECT count(*) FROM read_pandoc_blocks_string(note_ast()) WHERE attributes['block_count'] IS NOT NULL;
+----
+0
+
+# THE ROUND TRIP KEEPS THE STRUCTURE: both paragraphs, the code and its language, the list.
+query I
+SELECT panduck_blocks_to_pandoc_blocks(panduck_pandoc_ast_to_blocks(note_blocks_only()));
+----
+[{"t":"Para","c":[{"t":"Str","c":"before"},{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"first"}]},{"t":"Para","c":[{"t":"Str","c":"second"}]},{"t":"CodeBlock","c":[["",["python"],[]],"x = 1"]},{"t":"BulletList","c":[[{"t":"Plain","c":[{"t":"Str","c":"item"}]}]]}]}]}]
+
+# A SINGLE INLINE-ONLY PARAGRAPH KEEPS ITS #97 SHAPE EVEN WITH THE SETTING ON: it is already
+# lossless and conforming, and the allowance exists for representability, not as a default.
+query I
+SELECT count(*) FROM read_pandoc_blocks_string(
+  '{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"solo"}]}]}]}]}')
+WHERE kind = 'block' AND level > 1;
+----
+0
+
+# RESET puts the default back.
+statement ok
+RESET panduck_note_blocks;
+
+query I
+SELECT count(*) FROM read_pandoc_blocks_string(note_ast()) WHERE kind = 'block' AND level > 1;
+----
+0

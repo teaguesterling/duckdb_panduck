@@ -1333,6 +1333,8 @@ static yyjson_mut_val *ConvertListToPandocVal(yyjson_mut_doc *doc, const vector<
 	bool in_item = false;
 
 	idx_t j = start_idx + 1;
+	// Levels of the `note` inlines the current item is inside (#140, panduck_note_blocks).
+	vector<int32_t> open_notes;
 	while (j < blocks_list.size()) {
 		auto &child = blocks_list[j];
 		if (child.IsNull()) {
@@ -1343,6 +1345,21 @@ static yyjson_mut_val *ConvertListToPandocVal(yyjson_mut_doc *doc, const vector<
 		auto child_kind = GetElementStringField(child, DuckBlockTypes::KIND_IDX);
 		auto child_type = GetElementStringField(child, DuckBlockTypes::ELEMENT_TYPE_IDX);
 		int32_t child_level = GetElementLevel(child);
+
+		// A block row under a note inline belongs to that note, which sits in the paragraph's
+		// inline run: keep it in the run. Without this the walk below skipped it, and the
+		// note exported as an empty `Para []`, losing the note's text.
+		const bool under_note = ContinuesInlineRun(child, open_notes) && child_kind == DuckBlockTypes::KIND_BLOCK;
+		if (in_item && under_note) {
+			if (current_item.inline_slot >= 0 &&
+			    current_item.inline_slot < static_cast<int64_t>(current_item.extra_paragraphs.size())) {
+				current_item.extra_paragraphs[current_item.inline_slot].inlines.push_back(child);
+			} else {
+				current_item.inlines.push_back(child);
+			}
+			j++;
+			continue;
+		}
 
 		if (child_kind == DuckBlockTypes::KIND_BLOCK) {
 			if (child_type == DuckBlockTypes::TYPE_LIST_ITEM && child_level == list_level + 1) {

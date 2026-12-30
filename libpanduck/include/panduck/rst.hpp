@@ -16,6 +16,9 @@ namespace rst {
 struct RstInline {
 	std::string element_type;
 	std::string content;
+	//! True when the source wrote the field, even as an empty string (#107). Left
+	//! false, an empty `content` means the field is absent and the row reads NULL.
+	bool content_present = false;
 	std::string href;
 	//! note and cite only: the label that joins a reference to its body (#85).
 	//! An auto-numbered `#` or `*` label is numbered in document order.
@@ -29,6 +32,8 @@ struct RstInline {
 struct RstBlock {
 	std::string element_type;
 	std::string content;
+	//! As on RstInline: the source wrote the field, so an empty `content` is ''.
+	bool content_present = false;
 	std::string list_type;
 	std::string role;
 	std::string language;

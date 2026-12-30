@@ -1,0 +1,40 @@
+# name: test/sql/epub_empty_content.test
+# description: read_epub_blocks() -- an empty value is '' and an absent one is NULL (#107)
+# group: [sql]
+
+require panduck
+
+# AN EMPTY <pre> HAS A BODY, AND THE BODY IS ''. The element was written, so the field is
+# present; only its text is empty. NULL here would say "no body at all", which is what a
+# list says. epub_empty.epub is made by make_epub_empty_epub.py.
+query ITT
+SELECT element_order, element_type, content = '' FROM read_epub_blocks('test/fixtures/epub_empty.epub')
+WHERE element_type = 'code' ORDER BY element_order
+----
+1	code	true
+2	code	true
+3	code	false
+
+# AN IMAGE WITH alt="" HAS ALT TEXT, AND IT IS ''. That is the standard mark of a decorative
+# image. An <img> with no alt attribute has no alt text: NULL. The two are different facts.
+query ITT
+SELECT element_order, attributes['src'], content IS NULL FROM read_epub_blocks('test/fixtures/epub_empty.epub')
+WHERE element_type = 'image' ORDER BY element_order
+----
+6	OEBPS/media/c.png	false
+8	OEBPS/media/d.png	true
+
+query T
+SELECT content = '' FROM read_epub_blocks('test/fixtures/epub_empty.epub')
+WHERE element_type = 'image' AND attributes['src'] = 'OEBPS/media/c.png'
+----
+true
+
+# ABSENT STAYS NULL. A list and the paragraph that holds inline children have no text of
+# their own.
+query TT
+SELECT element_type, content IS NULL FROM read_epub_blocks('test/fixtures/epub_empty.epub')
+WHERE element_type IN ('list', 'paragraph') ORDER BY element_order
+----
+paragraph	true
+list	true

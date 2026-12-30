@@ -2939,6 +2939,18 @@ static string BuildBlocksJson(const vector<Value> &blocks_in) {
 	return res;
 }
 
+//! `level - (shallowest - 1)`, computed in 64 bits and clamped: rows can carry any int32 level, and
+//! the difference of the largest and the smallest does not fit in 32 bits.
+static int32_t RebasedLevel(int32_t level, int32_t shallowest) {
+	const int64_t rebased = int64_t(level) - (int64_t(shallowest) - 1);
+	return int32_t(std::max<int64_t>(std::numeric_limits<int32_t>::min(),
+	                                 std::min<int64_t>(std::numeric_limits<int32_t>::max(), rebased)));
+}
+
+//! Cap on the note rows held at once across the nesting levels of one export (see
+//! ConvertDbBlocksToPandocVal).
+static constexpr idx_t NOTE_ROWS_BUDGET = 500000;
+
 yyjson_mut_val *PandocBlockConvert::ConvertDbBlocksToPandocVal(yyjson_mut_doc *doc, const vector<Value> &rows,
                                                                idx_t depth) {
 	// BuildBlocksJson starts its own depth count, so a note inside a note inside a note
@@ -2946,20 +2958,36 @@ yyjson_mut_val *PandocBlockConvert::ConvertDbBlocksToPandocVal(yyjson_mut_doc *d
 	// shared budget (#140).
 	static thread_local idx_t note_export_depth = 0;
 	// A nested note restarts BuildBlocksJson's own depth count, so nesting is capped here as
-	// well, at a quarter of the shared budget: with up to PANDOC_MAX_NESTING_DEPTH frames
+	// well, at a quarter of the shared budget: with up to PANDOC_MAX_NESTING_DEPTH/4 frames
 	// inside each level, the product stays bounded.
 	if (note_export_depth >= idx_t(PANDOC_MAX_NESTING_DEPTH / 4)) {
 		throw InvalidInputException("Pandoc AST conversion exceeded the maximum footnote nesting depth of %d",
 		                            PANDOC_MAX_NESTING_DEPTH / 4);
 	}
+	// MEMORY BOUND (#140). Each level copies its rows (here and in the caller), and the copy of
+	// every enclosing level stays alive while the inner one runs, so a note nested k deep that
+	// holds N rows costs about N x k copies. The rows held by all the levels of one export are
+	// counted here and capped at NOTE_ROWS_BUDGET: peak memory is that many rows' worth, a
+	// constant, and not rows x depth. A note on its own may hold up to the whole budget. Over
+	// it the export ends in the error below.
+	static thread_local idx_t note_rows_held = 0;
+	if (rows.size() > NOTE_ROWS_BUDGET - std::min<idx_t>(note_rows_held, NOTE_ROWS_BUDGET)) {
+		throw InvalidInputException("Pandoc AST conversion exceeded the maximum of %llu note rows held at once "
+		                            "(nested notes copy their rows once per level)",
+		                            (unsigned long long)NOTE_ROWS_BUDGET);
+	}
 	struct DepthGuard {
-		DepthGuard() {
+		idx_t &held;
+		idx_t count;
+		DepthGuard(idx_t &held_p, idx_t count_p) : held(held_p), count(count_p) {
 			++note_export_depth;
+			held += count;
 		}
 		~DepthGuard() {
 			--note_export_depth;
+			held -= count;
 		}
-	} guard;
+	} guard(note_rows_held, rows.size());
 	CheckPandocDepth(depth + note_export_depth);
 
 	// BuildBlocksJson reads a top-level block as level 1 (a paragraph's inlines at 2), so
@@ -2981,7 +3009,7 @@ yyjson_mut_val *PandocBlockConvert::ConvertDbBlocksToPandocVal(yyjson_mut_doc *d
 		child_list_t<Value> out;
 		for (idx_t f = 0; f < fields.size(); f++) {
 			out.push_back(make_pair(types[f].first, f == DuckBlockTypes::LEVEL_IDX
-			                                            ? Value(GetElementLevel(row) - (shallowest - 1))
+			                                            ? Value(RebasedLevel(GetElementLevel(row), shallowest))
 			                                            : fields[f]));
 		}
 		rebased.push_back(Value::STRUCT(std::move(out)));

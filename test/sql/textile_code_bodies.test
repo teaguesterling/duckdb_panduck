@@ -1,0 +1,27 @@
+# name: test/sql/textile_code_bodies.test
+# description: read_textile_blocks() -- a code block's body reads as written: text kept, empty is '', never NULL (#107)
+# group: [sql]
+
+require panduck
+
+# A NON-EMPTY AND AN EMPTY CODE BODY IN ONE DOCUMENT: both read as written, in order.
+query TT
+SELECT content IS NULL, content FROM read_textile_blocks_string(
+  E'bc. x\n\nbc. \n\nAfter.\n') WHERE element_type = 'code' AND kind = 'block' ORDER BY element_order
+----
+false	x
+false	(empty)
+
+# A bare `bc.` at end of input: the code block was written, so its body is '' (or the text given), never NULL.
+query TT
+SELECT content IS NULL, content FROM read_textile_blocks_string(
+  E'bc.') WHERE element_type = 'code' AND kind = 'block'
+----
+false	(empty)
+
+# A bare extended `bc..`: the code block was written, so its body is '' (or the text given), never NULL.
+query TT
+SELECT content IS NULL, content FROM read_textile_blocks_string(
+  E'bc..') WHERE element_type = 'code' AND kind = 'block'
+----
+false	(empty)

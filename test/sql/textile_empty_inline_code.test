@@ -1,0 +1,20 @@
+# name: test/sql/textile_empty_inline_code.test
+# description: read_textile_blocks() -- an empty inline code span is '' and a non-empty one keeps its text (#107)
+# group: [sql]
+
+require panduck
+
+# AN EMPTY INLINE CODE SPAN WAS WRITTEN (`@@`), SO ITS TEXT IS '', NOT NULL.
+query TTT
+SELECT element_type, content IS NULL, content = '' FROM read_textile_blocks_string(
+  E'a @@ b') WHERE kind = 'inline' AND element_type = 'code'
+----
+code	false	true
+
+# A NON-EMPTY SPAN BESIDE IT KEEPS ITS TEXT, so the fix is not a blanket rewrite.
+query TT
+SELECT content IS NULL, content FROM read_textile_blocks_string(
+  E'a @x@ and @@ b') WHERE kind = 'inline' AND element_type = 'code' ORDER BY element_order
+----
+false	x
+false	(empty)

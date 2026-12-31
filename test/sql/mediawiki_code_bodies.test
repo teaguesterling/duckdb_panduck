@@ -1,0 +1,34 @@
+# name: test/sql/mediawiki_code_bodies.test
+# description: read_mediawiki_blocks() -- a code block's body reads as written: text kept, empty is '', never NULL (#107)
+# group: [sql]
+
+require panduck
+
+# A NON-EMPTY AND AN EMPTY CODE BODY IN ONE DOCUMENT: both read as written, in order.
+query TT
+SELECT content IS NULL, content FROM read_mediawiki_blocks_string(
+  E'<pre>x</pre>\n\n<pre></pre>\n\nAfter.\n') WHERE element_type = 'code' AND kind = 'block' ORDER BY element_order
+----
+false	x
+false	(empty)
+
+# A `<pre>` never closed, with no text: the code block was written, so its body is '' (or the text given), never NULL.
+query TT
+SELECT content IS NULL, content FROM read_mediawiki_blocks_string(
+  E'<pre>') WHERE element_type = 'code' AND kind = 'block'
+----
+false	(empty)
+
+# A `<pre>` never closed, with text: the code block was written, so its body is '' (or the text given), never NULL.
+query TT
+SELECT content IS NULL, content FROM read_mediawiki_blocks_string(
+  E'<pre>abc') WHERE element_type = 'code' AND kind = 'block'
+----
+false	abc
+
+# An empty syntaxhighlight: the code block was written, so its body is '' (or the text given), never NULL.
+query TT
+SELECT content IS NULL, content FROM read_mediawiki_blocks_string(
+  E'<syntaxhighlight lang="python"></syntaxhighlight>\n') WHERE element_type = 'code' AND kind = 'block'
+----
+false	(empty)

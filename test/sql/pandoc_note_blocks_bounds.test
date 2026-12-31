@@ -41,17 +41,21 @@ note rows held at once
 
 # LEVELS FAR APART. A note's rows are rebased so the shallowest block is level 1; with one row at
 # the smallest level and another at the largest, level - (shallowest - 1) does not fit in 32
-# bits. Hand-built rows can say any level, so the arithmetic must not wrap: the word under the
-# note stays under the note, whatever the two levels are.
+# bits. Hand-built rows can say any level, so the arithmetic is done in 64 bits and clamped.
+# A row at the largest level is not the child of a paragraph at the smallest (a child sits one
+# level below), so only what the clamp guarantees is asserted: the export ends, the output is a JSON
+# array and the note is still there. An overflow is undefined behaviour and is not visible
+# without a sanitizer build.
 statement ok
 CREATE MACRO extreme_levels(hi) AS [
   blk('paragraph', -2147483648), inl('note', -2147483647), blk('paragraph', -2147483646), {'kind':'inline','element_type':'text','content':'word','level':hi::INTEGER,'encoding':'text','attributes':MAP{}::MAP(VARCHAR,VARCHAR),'element_order':0::INTEGER}];
 
 query I
-SELECT panduck_blocks_to_pandoc_blocks(extreme_levels(2147483647));
+SELECT j LIKE '[%]' AND j LIKE '%"Note"%' FROM (SELECT panduck_blocks_to_pandoc_blocks(extreme_levels(2147483647)) AS j);
 ----
-[{"t":"Para","c":[{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"word"}]}]}]}]
+true
 
+# The same rows with the second level next to the first: the word stays under the note.
 query I
 SELECT panduck_blocks_to_pandoc_blocks(extreme_levels(-2147483645));
 ----

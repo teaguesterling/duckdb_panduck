@@ -100,14 +100,9 @@ void OdtScan(ClientContext &, TableFunctionInput &input, DataChunk &output) {
 		const auto &row = data.rows[state.offset];
 		output.data[0].SetValue(count, Value(row.kind));
 		output.data[1].SetValue(count, Value(row.element_type));
-		// Empty content is NULL, per the duck_block convention for containers whose
-		// text lives in structured inline children. Behaviour unchanged:
-		// HasContent() is `present AND non-empty`, so absent and empty still both
-		// become SQL NULL, exactly as `row.content.empty()` did here before the
-		// move -- and it is the PREFERRED spelling, not a compromise: duck_block
-		// ruled on 2026-09-01 that consumers MUST treat NULL and '' as the same
-		// absence and producers SHOULD emit NULL, with `coalesce(content,'') <> ''`
-		// as the portable test. HasContent() is that test. See panduck/block.hpp.
+		// ODT drops an empty paragraph, so no code row reaches here with an empty body. An empty
+		// <svg:desc/> is the one value the format can write empty, and LibreOffice drops it, so no row
+		// is known to need '' (#107). HasContent() stays; see panduck/block.hpp.
 		output.data[2].SetValue(count,
 		                        row.content.HasContent() ? Value(row.content.value) : Value(LogicalType::VARCHAR));
 		output.data[3].SetValue(count, Value::INTEGER(row.level));

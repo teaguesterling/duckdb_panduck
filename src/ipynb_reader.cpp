@@ -67,10 +67,8 @@ void IpynbScan(ClientContext &, TableFunctionInput &input, DataChunk &output) {
 		const auto &row = data.rows[state.offset];
 		output.data[0].SetValue(count, Value(row.kind));
 		output.data[1].SetValue(count, Value(row.element_type));
-		// BEHAVIOUR UNCHANGED. Nullable can now express absent-vs-empty, but this
-		// still collapses both to SQL NULL exactly as before; HasContent() is
-		// `present AND non-empty`. Teaching a reader to emit a real empty string
-		// is a separate per-reader change with its own test (panduck/block.hpp).
+		// An empty source cell is skipped on purpose, so no row reaches here with an empty value the
+		// source wrote (#107). HasContent() stays; see panduck/block.hpp.
 		output.data[2].SetValue(count,
 		                        row.content.HasContent() ? Value(row.content.value) : Value(LogicalType::VARCHAR));
 		output.data[3].SetValue(count, Value::INTEGER(row.level));

@@ -528,6 +528,8 @@ std::vector<DocxBlock> ParseDocxFile(ByteSource &source, ContainerStatus &status
 			//! An image's alt text. Not `text`: that is summed into the paragraph's
 			//! own text, and an image's description is not the paragraph's words.
 			std::string alt;
+			//! The image's descr attribute was written, even as descr="" (#107).
+			bool alt_present = false;
 		};
 		std::vector<Run> runs;
 		bool any_format = false;
@@ -595,6 +597,7 @@ std::vector<DocxBlock> ParseDocxFile(ByteSource &source, ContainerStatus &status
 				// <a:blip>. An empty string is no text, so it adds nothing to the row.
 				auto doc_pr = run.select_node(".//wp:docPr").node();
 				img.alt = doc_pr.attribute("descr").value();
+				img.alt_present = static_cast<bool>(doc_pr.attribute("descr"));
 				std::string title = doc_pr.attribute("title").value();
 				if (!title.empty()) {
 					img.attrs["title"] = title;
@@ -644,7 +647,12 @@ std::vector<DocxBlock> ParseDocxFile(ByteSource &source, ContainerStatus &status
 			    runs.back().fmt.ElementType() == fmt.ElementType()) {
 				runs.back().text += text;
 			} else {
-				runs.push_back(Run {fmt, text});
+				// By name, not Run {fmt, text}: the default initializer on alt_present makes
+				// Run a non-aggregate under C++11, which libpanduck builds with.
+				Run run;
+				run.fmt = fmt;
+				run.text = text;
+				runs.push_back(std::move(run));
 			}
 		};
 
@@ -833,8 +841,12 @@ std::vector<DocxBlock> ParseDocxFile(ByteSource &source, ContainerStatus &status
 			block.content = trimmed;
 		} else {
 			for (auto &r : runs) {
-				block.inlines.push_back(DocxInline {r.special_type.empty() ? r.fmt.ElementType() : r.special_type,
-				                                    r.alt.empty() ? r.text : r.alt, r.attrs});
+				DocxInline inl;
+				inl.element_type = r.special_type.empty() ? r.fmt.ElementType() : r.special_type;
+				inl.content = r.alt.empty() ? r.text : r.alt;
+				inl.attributes = r.attrs;
+				inl.content_present = r.alt_present;
+				block.inlines.push_back(std::move(inl));
 			}
 		}
 		blocks.push_back(std::move(block));
@@ -879,7 +891,8 @@ std::vector<Block> ReadDocx(ByteSource &source, ContainerStatus &status) {
 			row.attributes[DuckBlockVocabulary::ATTR_SOURCE_TYPE] = block.source_type;
 		}
 		row.element_type = block.element_type;
-		row.content = block.content;
+		// '' where the source wrote an empty value, NULL only where it wrote none (#107).
+		row.content = block.content.empty() ? NullableString::Null() : block.content;
 		row.element_order = order++;
 		if (block.heading_level > 0) {
 			row.attributes[DuckBlockVocabulary::ATTR_HEADING_LEVEL] = std::to_string(block.heading_level);
@@ -939,7 +952,7 @@ std::vector<Block> ReadDocx(ByteSource &source, ContainerStatus &status) {
 			child.encoding = DuckBlockVocabulary::ENCODING_TEXT;
 			child.kind = DuckBlockVocabulary::KIND_INLINE;
 			child.element_type = inl.element_type;
-			child.content = inl.content;
+			child.content = inl.content.empty() && !inl.content_present ? NullableString::Null() : inl.content;
 			child.attributes = inl.attributes;
 			child.level = block_level + 1;
 			child.element_order = order++;

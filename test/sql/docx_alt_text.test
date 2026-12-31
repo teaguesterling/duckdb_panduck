@@ -25,15 +25,15 @@ FROM read_docx_blocks('test/fixtures/alt_text.docx') WHERE element_type = 'image
 5	NULL	Title only	media/rId20.png
 8	Alt both	Title both	media/rId20.png
 11	NULL	NULL	media/rId20.png
-14	NULL	NULL	media/rId20.png
+14	(empty)	NULL	media/rId20.png
 17	Fish & chips <b> "quoted" café 鴨	Ünï & <t>	media/rId20.png
 20	first line|second line	NULL	media/rId20.png
 23	First of two	NULL	media/rId20.png
 24	Second of two	T2	media/rId20.png
 
 # WHY: an image with no alt text and no title keeps the row it had: no `title` key is
-# added. This also covers descr="" and title="": an empty string is no text, so NULL and
-# no key, as the epub reader treats alt="".
+# added. This also covers descr="" and title="": an empty title adds no key. An empty
+# descr is alt text that is '' (#107), pinned in docx_empty_content.test.
 query IT
 SELECT element_order, map_keys(attributes)::VARCHAR
 FROM read_docx_blocks('test/fixtures/alt_text.docx') WHERE element_type = 'image' AND element_order IN (11, 14) ORDER BY element_order;

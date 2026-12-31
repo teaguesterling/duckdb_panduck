@@ -1,6 +1,7 @@
 #pragma once
 
 #include "duckdb.hpp"
+#include "yyjson.hpp"
 #include "duckdb/function/scalar_function.hpp"
 
 namespace duckdb {
@@ -11,7 +12,25 @@ public:
 	static void Register(ExtensionLoader &loader);
 
 	// Core conversion function (exposed for reuse)
-	static void ConvertPandocAstToBlocks(const string &json, vector<Value> &result);
+	//! `note_blocks` is the panduck_note_blocks setting: when true a Note keeps its
+	//! blocks as nested block rows (#140). False is the default and the v0.17.0 shape.
+	static void ConvertPandocAstToBlocks(const string &json, vector<Value> &result, bool note_blocks = false);
+
+	//! Level-parameterised block flattener, the block-side twin of
+	//! PandocInlineConvert::ConvertPandocInlinesValToDbInlines. `base_level` is the level
+	//! given to the blocks themselves (children of a container at level N are at N+1),
+	//! `order` is the running element_order counter, and `depth` is the recursion budget
+	//! shared with the caller. Called by the inline converter for a Note's body.
+	static void ConvertPandocBlocksValToDbBlocks(duckdb_yyjson::yyjson_val *blocks_val, int32_t base_level,
+	                                             int32_t &order, vector<Value> &result, idx_t depth);
+
+	//! The inverse: duck_block rows -> a pandoc blocks array inside `doc`. The first row
+	//! is a top-level block; deeper rows are its descendants.
+	static duckdb_yyjson::yyjson_mut_val *ConvertDbBlocksToPandocVal(duckdb_yyjson::yyjson_mut_doc *doc,
+	                                                                 const vector<Value> &rows, idx_t depth);
+
+	//! The panduck_note_blocks setting for this query.
+	static bool NoteBlocksSetting(ClientContext &context);
 
 private:
 	// pandoc_ast_to_blocks(json VARCHAR) -> LIST(duck_block)

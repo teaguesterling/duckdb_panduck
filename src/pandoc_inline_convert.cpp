@@ -1,4 +1,5 @@
 #include "pandoc_inline_convert.hpp"
+#include "pandoc_block_convert.hpp"
 #include "pandoc_convert_util.hpp"
 #include "duck_block_types.hpp"
 #include "duckdb/common/types/value.hpp"
@@ -312,6 +313,23 @@ static void FlattenPandocInlinesVal(yyjson_val *inlines_val, int32_t level, int3
 			// currently produces is single-paragraph.
 			inline_type = DuckBlockTypes::INLINE_NOTE;
 			size_t note_blocks = (c_val && yyjson_is_arr(c_val)) ? yyjson_arr_size(c_val) : 0;
+			// OPT-IN (#140): with panduck_note_blocks on, a note that is NOT one inline-only
+			// paragraph keeps its blocks as real nested rows, one level below the note --
+			// that is the block-under-inline shape the 2026-10-10 ruling allows. One Para or
+			// Plain stays on the path below even with the setting on: it is already lossless
+			// and conforming, and the allowance is for representability, not a default.
+			if (g_pandoc_note_blocks && note_blocks > 0) {
+				yyjson_val *only = yyjson_arr_get(c_val, 0);
+				yyjson_val *only_t = (note_blocks == 1 && yyjson_is_obj(only)) ? yyjson_obj_get(only, "t") : nullptr;
+				const bool inline_only =
+				    only_t && yyjson_is_str(only_t) &&
+				    (strcmp(yyjson_get_str(only_t), "Para") == 0 || strcmp(yyjson_get_str(only_t), "Plain") == 0);
+				if (!inline_only) {
+					result.push_back(CreateDocInline(inline_type, "", level, attrs, order++));
+					PandocBlockConvert::ConvertPandocBlocksValToDbBlocks(c_val, level + 1, order, result, depth + 1);
+					return;
+				}
+			}
 			if (note_blocks > 1) {
 				// The ONE thing this shape cannot carry is the paragraph BOUNDARY, so
 				// record it instead of losing it silently. `block_count` is a new key:
@@ -714,8 +732,37 @@ yyjson_mut_val *PandocInlineConvert::ConvertDbInlinesToPandocVal(yyjson_mut_doc 
 			// falling back to `content` covers both, and will not need rewriting when
 			// the READ side is fixed to descend into a Note's blocks.
 			idx_t nested_end = i + 1;
-			yyjson_mut_val *nested = ConvertDbInlinesToPandocVal(doc, inlines, i + 1, level + 1, nested_end, depth + 1);
-			if (yyjson_mut_arr_size(nested) == 0 && !content.empty()) {
+			// A NOTE WITH NESTED BLOCK ROWS (#140, panduck_note_blocks) is exported from
+			// those rows. The run is every following row deeper than the note; it holds
+			// blocks when one of them sits directly below the note and is kind 'block'.
+			yyjson_mut_val *note_blocks_arr = nullptr;
+			if (inline_type == DuckBlockTypes::INLINE_NOTE) {
+				idx_t run_end = i + 1;
+				bool has_block = false;
+				while (run_end < inlines.size()) {
+					auto &row = StructValue::GetChildren(inlines[run_end]);
+					int32_t row_level = row[DuckBlockTypes::LEVEL_IDX].IsNull()
+					                        ? 1
+					                        : row[DuckBlockTypes::LEVEL_IDX].GetValue<int32_t>();
+					if (row_level <= level) {
+						break;
+					}
+					if (row_level == level + 1 && !row[DuckBlockTypes::KIND_IDX].IsNull() &&
+					    row[DuckBlockTypes::KIND_IDX].GetValue<string>() == DuckBlockTypes::KIND_BLOCK) {
+						has_block = true;
+					}
+					run_end++;
+				}
+				if (has_block) {
+					vector<Value> rows(inlines.begin() + i + 1, inlines.begin() + run_end);
+					note_blocks_arr = PandocBlockConvert::ConvertDbBlocksToPandocVal(doc, rows, depth + 1);
+					nested_end = run_end;
+				}
+			}
+			yyjson_mut_val *nested =
+			    note_blocks_arr ? yyjson_mut_arr(doc)
+			                    : ConvertDbInlinesToPandocVal(doc, inlines, i + 1, level + 1, nested_end, depth + 1);
+			if (!note_blocks_arr && yyjson_mut_arr_size(nested) == 0 && !content.empty()) {
 				nested = yyjson_mut_arr(doc);
 				yyjson_mut_val *str_obj = yyjson_mut_obj(doc);
 				yyjson_mut_obj_add_str(doc, str_obj, "t", "Str");
@@ -732,12 +779,16 @@ yyjson_mut_val *PandocInlineConvert::ConvertDbInlinesToPandocVal(yyjson_mut_doc 
 				// paragraphs with a space -- every note the fleet currently produces is
 				// single-paragraph.
 				yyjson_mut_obj_add_str(doc, obj, "t", "Note");
-				yyjson_mut_val *para_obj = yyjson_mut_obj(doc);
-				yyjson_mut_obj_add_str(doc, para_obj, "t", "Para");
-				yyjson_mut_obj_add_val(doc, para_obj, "c", nested);
-				yyjson_mut_val *blocks_arr = yyjson_mut_arr(doc);
-				yyjson_mut_arr_add_val(blocks_arr, para_obj);
-				yyjson_mut_obj_add_val(doc, obj, "c", blocks_arr);
+				if (note_blocks_arr) {
+					yyjson_mut_obj_add_val(doc, obj, "c", note_blocks_arr);
+				} else {
+					yyjson_mut_val *para_obj = yyjson_mut_obj(doc);
+					yyjson_mut_obj_add_str(doc, para_obj, "t", "Para");
+					yyjson_mut_obj_add_val(doc, para_obj, "c", nested);
+					yyjson_mut_val *blocks_arr = yyjson_mut_arr(doc);
+					yyjson_mut_arr_add_val(blocks_arr, para_obj);
+					yyjson_mut_obj_add_val(doc, obj, "c", blocks_arr);
+				}
 			} else {
 				// Cite's first slot is a list of citation RECORDS and the second its
 				// rendered inlines. The list is left EMPTY deliberately: panduck has no

@@ -1023,6 +1023,30 @@ Built-in beats live, deliberately: pointing `.md` at some other reader does not 
 panduck does not ship a reader for has no native name, so it keeps its own — its
 `reader_ext`, or failing that its registry key.
 
+### `panduck_note_blocks`: keep a footnote's blocks
+
+| setting | type | default | effect |
+|---|---|---|---|
+| `panduck_note_blocks` | BOOLEAN | `false` | keep the blocks of a pandoc `Note` as nested block rows under the `note` inline |
+
+By default a footnote's paragraphs are flattened into the note's inline children. With
+`SET panduck_note_blocks = true;` a note that holds more than one paragraph, a code block or a
+list keeps those blocks as rows one level below the `note` row. A note with one paragraph keeps
+the default shape. The setting applies to the functions that read a pandoc AST (`read_pandoc_blocks`,
+`read_pandoc_blocks_string`, `read_pandoc_ast`, `panduck_pandoc_ast_to_blocks`). It does not
+apply to `read_panduck_doc`. Export keeps the structure: `panduck_blocks_to_pandoc_blocks`
+writes the note back with its blocks. Export does not read the setting: it writes any block row
+that sits under a `note` row, so rows built by hand with such a shape export the same way
+whether the setting is on or off. Readers give that shape only with the setting on.
+
+A block row under an inline does not conform to the duck_block spec. It is allowed only under a
+`note`, and only with this setting on, so with the default every row is unchanged. Known limits:
+notes nest at most 32 deep on export (a deeper note is an error that names the limit), and the
+native docx and odt readers do not use the setting. Export of nested notes copies a note's rows
+once for each level it sits inside. The rows held at once by all the levels of one export are
+capped at 500,000, so peak memory is a constant number of rows and not rows times depth. Over
+the cap, export is an error that names the limit.
+
 ### A glob matching nothing raises
 
 Zero rows would be indistinguishable from a corpus that happens to be empty, and core does

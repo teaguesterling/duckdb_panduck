@@ -17,6 +17,8 @@
 #include "pandoc_convert_util.hpp"
 #include "pandoc_inline_convert.hpp"
 #include "reader_registry.hpp"
+#include <algorithm>
+#include <limits>
 #include <set>
 
 #include <map>
@@ -827,6 +829,11 @@ static void ProcessPandocBlockVal(yyjson_val *block_val, int32_t &order, vector<
 			yyjson_arr_foreach(lineblock_lines, pidx, pmax, pline) {
 				int32_t probe_order = 0;
 				vector<Value> probe;
+				// The probe only asks "is this line more than text?". A Note is more than text
+				// either way, so the probe never needs a note's blocks flattened -- and with
+				// panduck_note_blocks on, it would do that work a second time at every nesting
+				// level: Note[LineBlock[Note[...]]] doubled per level (#140).
+				PandocNoteBlocksScope probe_scope(false);
 				PandocInlineConvert::ConvertPandocInlinesValToDbInlines(pline, effective_level + 1, probe_order, probe,
 				                                                        depth);
 				if (!InlinesAreTextOnly(probe)) {
@@ -962,7 +969,30 @@ static void ProcessPandocMetaVal(const string &key, yyjson_val *val, int32_t &or
 	}
 }
 
-void PandocBlockConvert::ConvertPandocAstToBlocks(const string &json, vector<Value> &blocks) {
+void PandocBlockConvert::ConvertPandocBlocksValToDbBlocks(yyjson_val *blocks_val, int32_t base_level, int32_t &order,
+                                                          vector<Value> &result, idx_t depth) {
+	// ProcessPandocBlockVal takes the PARENT's level and puts the block one below it, so
+	// the parent of blocks at `base_level` is base_level - 1. (Level 0 means "top of
+	// the document" and lands on level 1, which is what a base_level of 1 wants.)
+	const int32_t parent_level = base_level > 0 ? base_level - 1 : 0;
+	if (yyjson_is_arr(blocks_val)) {
+		size_t idx, max;
+		yyjson_val *block_val;
+		yyjson_arr_foreach(blocks_val, idx, max, block_val) {
+			ProcessPandocBlockVal(block_val, order, result, depth, parent_level);
+		}
+	} else if (yyjson_is_obj(blocks_val)) {
+		ProcessPandocBlockVal(blocks_val, order, result, depth, parent_level);
+	}
+}
+
+bool PandocBlockConvert::NoteBlocksSetting(ClientContext &context) {
+	Value v;
+	return context.TryGetCurrentSetting("panduck_note_blocks", v) && !v.IsNull() && v.GetValue<bool>();
+}
+
+void PandocBlockConvert::ConvertPandocAstToBlocks(const string &json, vector<Value> &blocks, bool note_blocks) {
+	PandocNoteBlocksScope note_scope(note_blocks);
 	if (json.empty()) {
 		return;
 	}
@@ -1027,6 +1057,7 @@ void PandocBlockConvert::ConvertPandocAstToBlocks(const string &json, vector<Val
 }
 
 void PandocBlockConvert::PandocAstToBlocksFun(DataChunk &args, ExpressionState &state, Vector &result) {
+	const bool note_blocks = NoteBlocksSetting(panduck::ClientContextOf(state));
 	auto &json_vec = args.data[0];
 	auto count = args.size();
 
@@ -1040,7 +1071,7 @@ void PandocBlockConvert::PandocAstToBlocksFun(DataChunk &args, ExpressionState &
 
 		string json = json_val.GetValue<string>();
 		vector<Value> blocks;
-		ConvertPandocAstToBlocks(json, blocks);
+		ConvertPandocAstToBlocks(json, blocks, note_blocks);
 
 		result.SetValue(i, Value::LIST(DuckBlockTypes::DuckBlockType(), std::move(blocks)));
 	}
@@ -1060,6 +1091,40 @@ static int32_t GetElementLevel(const Value &element) {
 		return 1;
 	}
 	return children[DuckBlockTypes::LEVEL_IDX].GetValue<int32_t>();
+}
+
+//! Does `row` belong to the inline run of the paragraph above it?
+//!
+//! An inline always does. A BLOCK row does only when it sits under a `note` inline already
+//! in the run (#140, panduck_note_blocks): that is the one place a block under an inline is
+//! allowed, so it is the only one this accepts, and a block anywhere else still ends the
+//! run exactly as before. `open_notes` holds the levels of the notes the run is inside; the
+//! caller keeps it across rows.
+static bool ContinuesInlineRun(const Value &row, vector<int32_t> &open_notes) {
+	if (row.IsNull()) {
+		return true;
+	}
+	const int32_t level = GetElementLevel(row);
+	while (!open_notes.empty() && open_notes.back() >= level) {
+		open_notes.pop_back();
+	}
+	auto kind = GetElementStringField(row, DuckBlockTypes::KIND_IDX);
+	if (kind == DuckBlockTypes::KIND_INLINE) {
+		if (GetElementStringField(row, DuckBlockTypes::ELEMENT_TYPE_IDX) == DuckBlockTypes::INLINE_NOTE) {
+			open_notes.push_back(level);
+		}
+		return true;
+	}
+	return kind == DuckBlockTypes::KIND_BLOCK && !open_notes.empty();
+}
+
+static bool RunHoldsBlock(const vector<Value> &run) {
+	for (auto &row : run) {
+		if (!row.IsNull() && GetElementStringField(row, DuckBlockTypes::KIND_IDX) == DuckBlockTypes::KIND_BLOCK) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static yyjson_mut_val *ConvertListToPandocVal(yyjson_mut_doc *doc, const vector<Value> &blocks_list, idx_t &start_idx,
@@ -1268,6 +1333,8 @@ static yyjson_mut_val *ConvertListToPandocVal(yyjson_mut_doc *doc, const vector<
 	bool in_item = false;
 
 	idx_t j = start_idx + 1;
+	// Levels of the `note` inlines the current item is inside (#140, panduck_note_blocks).
+	vector<int32_t> open_notes;
 	while (j < blocks_list.size()) {
 		auto &child = blocks_list[j];
 		if (child.IsNull()) {
@@ -1278,6 +1345,21 @@ static yyjson_mut_val *ConvertListToPandocVal(yyjson_mut_doc *doc, const vector<
 		auto child_kind = GetElementStringField(child, DuckBlockTypes::KIND_IDX);
 		auto child_type = GetElementStringField(child, DuckBlockTypes::ELEMENT_TYPE_IDX);
 		int32_t child_level = GetElementLevel(child);
+
+		// A block row under a note inline belongs to that note, which sits in the paragraph's
+		// inline run: keep it in the run. Without this the walk below skipped it, and the
+		// note exported as an empty `Para []`, losing the note's text.
+		const bool under_note = ContinuesInlineRun(child, open_notes) && child_kind == DuckBlockTypes::KIND_BLOCK;
+		if (in_item && under_note) {
+			if (current_item.inline_slot >= 0 &&
+			    current_item.inline_slot < static_cast<int64_t>(current_item.extra_paragraphs.size())) {
+				current_item.extra_paragraphs[current_item.inline_slot].inlines.push_back(child);
+			} else {
+				current_item.inlines.push_back(child);
+			}
+			j++;
+			continue;
+		}
 
 		if (child_kind == DuckBlockTypes::KIND_BLOCK) {
 			if (child_type == DuckBlockTypes::TYPE_LIST_ITEM && child_level == list_level + 1) {
@@ -1781,6 +1863,10 @@ static void ConvertContainerChildrenToPandocVal(yyjson_mut_doc *doc, const vecto
 	// CHILD instead, which this walk emits as `Para` further down. That pair is
 	// what carries tight-vs-loose now that `plain` no longer appears in leaf
 	// position.
+	// Rows up to here are blocks nested under a note in this container's own inline run
+	// (#140). They are exported inside that note, so the walk below must step over them
+	// instead of emitting them a second time -- and, in nested containers, again at every level.
+	idx_t run_end = 0;
 	{
 		auto own_content = GetElementStringField(blocks_list[start_idx], DuckBlockTypes::CONTENT_IDX);
 		if (!own_content.empty()) {
@@ -1799,13 +1885,22 @@ static void ConvertContainerChildrenToPandocVal(yyjson_mut_doc *doc, const vecto
 			}
 			yyjson_mut_obj_add_val(doc, plain_obj, "c", inl_arr);
 			yyjson_mut_arr_add_val(child_blocks_arr, plain_obj);
+			vector<Value> own_run;
+			vector<int32_t> own_open_notes;
+			idx_t k = start_idx + 1;
+			for (; k < blocks_list.size() && ContinuesInlineRun(blocks_list[k], own_open_notes); k++) {
+				own_run.push_back(blocks_list[k]);
+			}
+			if (RunHoldsBlock(own_run)) {
+				run_end = k;
+			}
 		}
 	}
 
 	idx_t j = start_idx + 1;
 	while (j < blocks_list.size()) {
 		auto &child = blocks_list[j];
-		if (child.IsNull()) {
+		if (child.IsNull() || j < run_end) {
 			j++;
 			continue;
 		}
@@ -1883,7 +1978,9 @@ static void ConvertContainerChildrenToPandocVal(yyjson_mut_doc *doc, const vecto
 			auto content = GetElementStringField(child, DuckBlockTypes::CONTENT_IDX);
 
 			vector<Value> inline_children;
-			for (idx_t k = j + 1; k < blocks_list.size(); k++) {
+			vector<int32_t> open_notes;
+			idx_t k = j + 1;
+			for (; k < blocks_list.size(); k++) {
 				auto &inl = blocks_list[k];
 				if (inl.IsNull()) {
 					continue;
@@ -1896,10 +1993,15 @@ static void ConvertContainerChildrenToPandocVal(yyjson_mut_doc *doc, const vecto
 				// paragraph exported as `Para []`. Measured on constructs.html (`a
 				// quote`) and pandoc.epub (its Unicode line) -- duck_block_utils loses
 				// both the same way.
-				if (GetElementStringField(inl, DuckBlockTypes::KIND_IDX) != DuckBlockTypes::KIND_INLINE) {
+				if (!ContinuesInlineRun(inl, open_notes)) {
 					break;
 				}
 				inline_children.push_back(inl);
+			}
+			// Block rows nested under a note belong to this paragraph's run: step over them
+			// below instead of walking them again as this container's own children.
+			if (RunHoldsBlock(inline_children)) {
+				run_end = k;
 			}
 
 			if (child_type == DuckBlockTypes::TYPE_PARAGRAPH || child_type == DuckBlockTypes::TYPE_PLAIN) {
@@ -2226,9 +2328,11 @@ static string BuildBlocksJson(const vector<Value> &blocks_in) {
 		}
 	}
 
+	// Rows up to here are a paragraph's nested note blocks, already exported inside it.
+	idx_t run_end = 0;
 	for (idx_t block_idx = 0; block_idx < blocks_list.size();) {
 		auto &block = blocks_list[block_idx];
-		if (block.IsNull()) {
+		if (block.IsNull() || block_idx < run_end) {
 			block_idx++;
 			continue;
 		}
@@ -2290,7 +2394,9 @@ static string BuildBlocksJson(const vector<Value> &blocks_in) {
 		}
 
 		vector<Value> inline_children;
-		for (idx_t j = block_idx + 1; j < blocks_list.size(); j++) {
+		vector<int32_t> open_notes;
+		idx_t j = block_idx + 1;
+		for (; j < blocks_list.size(); j++) {
 			auto &child = blocks_list[j];
 			if (child.IsNull()) {
 				continue;
@@ -2312,11 +2418,13 @@ static string BuildBlocksJson(const vector<Value> &blocks_in) {
 			// Written as "not an inline" rather than "block or value" on purpose: a
 			// kind added later must end the run too, and enumerating the kinds we
 			// know is the failure this file has already had three times today.
-			auto child_kind = GetElementStringField(child, DuckBlockTypes::KIND_IDX);
-			if (child_kind != DuckBlockTypes::KIND_INLINE) {
+			if (!ContinuesInlineRun(child, open_notes)) {
 				break;
 			}
 			inline_children.push_back(child);
+		}
+		if (RunHoldsBlock(inline_children)) {
+			run_end = j;
 		}
 
 		if (element_type == DuckBlockTypes::TYPE_HEADING) {
@@ -2831,6 +2939,91 @@ static string BuildBlocksJson(const vector<Value> &blocks_in) {
 	return res;
 }
 
+//! `level - (shallowest - 1)`, computed in 64 bits and clamped: rows can carry any int32 level, and
+//! the difference of the largest and the smallest does not fit in 32 bits.
+static int32_t RebasedLevel(int32_t level, int32_t shallowest) {
+	const int64_t rebased = int64_t(level) - (int64_t(shallowest) - 1);
+	return int32_t(std::max<int64_t>(std::numeric_limits<int32_t>::min(),
+	                                 std::min<int64_t>(std::numeric_limits<int32_t>::max(), rebased)));
+}
+
+//! Cap on the note rows held at once across the nesting levels of one export (see
+//! ConvertDbBlocksToPandocVal).
+static constexpr idx_t NOTE_ROWS_BUDGET = 500000;
+
+yyjson_mut_val *PandocBlockConvert::ConvertDbBlocksToPandocVal(yyjson_mut_doc *doc, const vector<Value> &rows,
+                                                               idx_t depth) {
+	// BuildBlocksJson starts its own depth count, so a note inside a note inside a note
+	// would recurse here without CheckPandocDepth ever seeing it. This counter is the
+	// shared budget (#140).
+	static thread_local idx_t note_export_depth = 0;
+	// A nested note restarts BuildBlocksJson's own depth count, so nesting is capped here as
+	// well, at a quarter of the shared budget: with up to PANDOC_MAX_NESTING_DEPTH/4 frames
+	// inside each level, the product stays bounded.
+	if (note_export_depth >= idx_t(PANDOC_MAX_NESTING_DEPTH / 4)) {
+		throw InvalidInputException("Pandoc AST conversion exceeded the maximum footnote nesting depth of %d",
+		                            PANDOC_MAX_NESTING_DEPTH / 4);
+	}
+	// MEMORY BOUND (#140). Each level copies its rows (here and in the caller), and the copy of
+	// every enclosing level stays alive while the inner one runs, so a note nested k deep that
+	// holds N rows costs about N x k copies. The rows held by all the levels of one export are
+	// counted here and capped at NOTE_ROWS_BUDGET: peak memory is that many rows' worth, a
+	// constant, and not rows x depth. A note on its own may hold up to the whole budget. Over
+	// it the export ends in the error below.
+	static thread_local idx_t note_rows_held = 0;
+	if (rows.size() > NOTE_ROWS_BUDGET - std::min<idx_t>(note_rows_held, NOTE_ROWS_BUDGET)) {
+		throw InvalidInputException("Pandoc AST conversion exceeded the maximum of %llu note rows held at once "
+		                            "(nested notes copy their rows once per level)",
+		                            (unsigned long long)NOTE_ROWS_BUDGET);
+	}
+	struct DepthGuard {
+		idx_t &held;
+		idx_t count;
+		DepthGuard(idx_t &held_p, idx_t count_p) : held(held_p), count(count_p) {
+			++note_export_depth;
+			held += count;
+		}
+		~DepthGuard() {
+			--note_export_depth;
+			held -= count;
+		}
+	} guard(note_rows_held, rows.size());
+	CheckPandocDepth(depth + note_export_depth);
+
+	// BuildBlocksJson reads a top-level block as level 1 (a paragraph's inlines at 2), so
+	// the rows are rebased: the shallowest block row becomes level 1.
+	int32_t shallowest = std::numeric_limits<int32_t>::max();
+	for (auto &row : rows) {
+		if (GetElementStringField(row, DuckBlockTypes::KIND_IDX) == DuckBlockTypes::KIND_BLOCK) {
+			shallowest = std::min(shallowest, GetElementLevel(row));
+		}
+	}
+	vector<Value> rebased;
+	rebased.reserve(rows.size());
+	for (auto &row : rows) {
+		if (row.IsNull()) {
+			continue;
+		}
+		auto fields = StructValue::GetChildren(row);
+		auto &types = StructType::GetChildTypes(row.type());
+		child_list_t<Value> out;
+		for (idx_t f = 0; f < fields.size(); f++) {
+			out.push_back(make_pair(types[f].first, f == DuckBlockTypes::LEVEL_IDX
+			                                            ? Value(RebasedLevel(GetElementLevel(row), shallowest))
+			                                            : fields[f]));
+		}
+		rebased.push_back(Value::STRUCT(std::move(out)));
+	}
+	string json = BuildBlocksJson(rebased);
+	yyjson_doc *parsed = yyjson_read(json.c_str(), json.size(), 0);
+	if (!parsed) {
+		return yyjson_mut_arr(doc);
+	}
+	yyjson_mut_val *copy = yyjson_val_mut_copy(doc, yyjson_doc_get_root(parsed));
+	yyjson_doc_free(parsed);
+	return copy ? copy : yyjson_mut_arr(doc);
+}
+
 static LogicalType GetPandocAstType() {
 	child_list_t<LogicalType> struct_children;
 	struct_children.push_back(make_pair("pandoc-api-version", LogicalType::LIST(LogicalType::INTEGER)));
@@ -3085,7 +3278,7 @@ void PandocBlockConvert::ReadPandocAstFun(DataChunk &args, ExpressionState &stat
 		string json = readers::ReadFileThroughVFS(context, path_val.GetValue<string>(), "read_pandoc_ast");
 
 		vector<Value> blocks;
-		ConvertPandocAstToBlocks(json, blocks);
+		ConvertPandocAstToBlocks(json, blocks, NoteBlocksSetting(context));
 
 		result.SetValue(i, Value::LIST(DuckBlockTypes::DuckBlockType(), std::move(blocks)));
 	}
@@ -3415,6 +3608,17 @@ void PandocBlockConvert::RegisterCanonicalNames(ExtensionLoader &loader) {
 }
 
 void PandocBlockConvert::Register(ExtensionLoader &loader) {
+	// OPT-IN, OFF BY DEFAULT (#140). With it off every row is the row
+	// v0.17.0 gave. A SETTING because that is how every other panduck option reaches a
+	// reader (panduck_enabled_readers, panduck_disabled_readers, ...): it needs no new
+	// parameter on read_panduck_doc or the doc_* functions, and it reaches all of them.
+	DBConfig::GetConfig(loader.GetDatabaseInstance())
+	    .AddExtensionOption("panduck_note_blocks",
+	                        "Keep a pandoc footnote's blocks (paragraphs, code blocks, lists) as nested block rows "
+	                        "under the note, instead of flattening them into its inline children. The nesting is "
+	                        "non-conforming by the duck_block spec's own ruling (a block inside an inline), "
+	                        "which is why it is off by default",
+	                        LogicalType::BOOLEAN, Value::BOOLEAN(false));
 	// THE panduck_ NAMES FIRST, THEN THE CANONICAL ONES (RegisterCanonicalNames).
 	//
 	// The panduck_ names came first because, until converter handoff step 4, every

@@ -1,0 +1,84 @@
+# name: test/sql/pandoc_roundtrip_per_constructor.test
+# description: every constructor panduck_pandoc_ast_map() calls mapped survives pandoc AST -> duck_blocks -> pandoc AST
+# group: [sql]
+
+require panduck
+
+# ---------------------------------------------------------------------------------------
+# WHY THIS FILE EXISTS (issue #98).
+#
+# 'mapped' in panduck_pandoc_ast_map() is ONE flag over a TWO-WAY correspondence, and the
+# alignment check (test/pandoc/check_pandoc_alignment.py) only asks whether each constructor
+# pandoc EMITS is in the table. Neither asks whether panduck can WRITE it back. Note was
+# 'mapped' while the writer turned it into the string "[note]" and dropped its body.
+#
+# One minimal document per mapped constructor, taken from real pandoc 3.1.3 output, goes
+# through the reader and the writer and must come back byte-identical. The coverage query
+# makes the list self-policing: a constructor that becomes 'mapped' without a case here
+# fails the file, so a half-mapping cannot be declared by editing the table alone.
+#
+# The writer emits pandoc's compact JSON, so equality is on the string.
+#
+# Two cases are shaped on purpose. Space sits next to an Emph because the reader folds a
+# run of plain Str/Space into one Str (words kept, constructor not), so only a mixed run
+# shows Space itself surviving. Cite has an EMPTY citations list because panduck keeps a
+# Cite's text and constructor but has no record for the citation (see pandoc_writer.test);
+# `??cited work??` in textile is pandoc's own source of exactly that shape.
+
+statement ok
+CREATE TEMP TABLE rt(ctor VARCHAR, ast VARCHAR);
+
+statement ok
+INSERT INTO rt VALUES
+  ('Header', '[{"t":"Header","c":[1,["tid",[],[]],[{"t":"Str","c":"Title"}]]}]'),
+  ('Para', '[{"t":"Para","c":[{"t":"Str","c":"text"}]}]'),
+  ('Plain', '[{"t":"Plain","c":[{"t":"Str","c":"a"}]}]'),
+  ('CodeBlock', '[{"t":"CodeBlock","c":[["",["python"],[]],"x = 1"]}]'),
+  ('BlockQuote', '[{"t":"BlockQuote","c":[{"t":"Para","c":[{"t":"Str","c":"q"}]}]}]'),
+  ('BulletList', '[{"t":"BulletList","c":[[{"t":"Plain","c":[{"t":"Str","c":"a"}]}],[{"t":"Plain","c":[{"t":"Str","c":"b"}]}]]}]'),
+  ('OrderedList', '[{"t":"OrderedList","c":[[3,{"t":"Decimal"},{"t":"Period"}],[[{"t":"Plain","c":[{"t":"Str","c":"a"}]}],[{"t":"Plain","c":[{"t":"Str","c":"b"}]}]]]}]'),
+  ('Table', '[{"t":"Table","c":[["",[],[]],[null,[]],[[{"t":"AlignDefault"},{"t":"ColWidthDefault"}],[{"t":"AlignDefault"},{"t":"ColWidthDefault"}]],[["",[],[]],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"a"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"b"}]}]]]]]],[[["",[],[]],0,[],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"1"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"2"}]}]]]]]]],[["",[],[]],[]]]}]'),
+  ('HorizontalRule', '[{"t":"HorizontalRule"}]'),
+  ('RawBlock', '[{"t":"RawBlock","c":["html","<hr>"]}]'),
+  ('Div', '[{"t":"Div","c":[["d",["k"],[]],[{"t":"Para","c":[{"t":"Str","c":"inside"}]}]]}]'),
+  ('Str', '[{"t":"Para","c":[{"t":"Str","c":"word"}]}]'),
+  ('Space', '[{"t":"Para","c":[{"t":"Emph","c":[{"t":"Str","c":"a"}]},{"t":"Space"},{"t":"Str","c":"b"}]}]'),
+  ('SoftBreak', '[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"SoftBreak"},{"t":"Str","c":"b"}]}]'),
+  ('LineBreak', '[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"LineBreak"},{"t":"Str","c":"b"}]}]'),
+  ('Strong', '[{"t":"Para","c":[{"t":"Strong","c":[{"t":"Str","c":"s"}]}]}]'),
+  ('Emph', '[{"t":"Para","c":[{"t":"Emph","c":[{"t":"Str","c":"e"}]}]}]'),
+  ('Strikeout', '[{"t":"Para","c":[{"t":"Strikeout","c":[{"t":"Str","c":"x"}]}]}]'),
+  ('Superscript', '[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Superscript","c":[{"t":"Str","c":"2"}]}]}]'),
+  ('Subscript', '[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Subscript","c":[{"t":"Str","c":"2"}]}]}]'),
+  ('SmallCaps', '[{"t":"Para","c":[{"t":"SmallCaps","c":[{"t":"Str","c":"x"}]}]}]'),
+  ('Code', '[{"t":"Para","c":[{"t":"Code","c":[["",[],[]],"c"]}]}]'),
+  ('Math', '[{"t":"Para","c":[{"t":"Math","c":[{"t":"InlineMath"},"x^2"]}]}]'),
+  ('Link', '[{"t":"Para","c":[{"t":"Link","c":[["",[],[]],[{"t":"Str","c":"l"}],["http://u","t"]]}]}]'),
+  ('Image', '[{"t":"Para","c":[{"t":"Image","c":[["",[],[]],[{"t":"Str","c":"alt"}],["p.png","t"]]}]}]'),
+  ('RawInline', '[{"t":"Para","c":[{"t":"RawInline","c":["html","<b>"]}]}]'),
+  ('Quoted', '[{"t":"Para","c":[{"t":"Quoted","c":[{"t":"SingleQuote"},[{"t":"Str","c":"q"}]]}]}]'),
+  ('Cite', '[{"t":"Para","c":[{"t":"Cite","c":[[],[{"t":"Str","c":"cited"},{"t":"Space"},{"t":"Str","c":"work"}]]}]}]'),
+  ('Note', '[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"body"}]}]}]}]'),
+  ('Span', '[{"t":"Para","c":[{"t":"Span","c":[["i",["c"],[]],[{"t":"Str","c":"s"}]]}]}]');
+
+# Coverage: every mapped constructor has a case. The count is stated so that an empty
+# table cannot satisfy it.
+query II
+SELECT count(*), count(*) FILTER (WHERE pandoc_type IN (SELECT ctor FROM rt))
+FROM panduck_pandoc_ast_map() WHERE status = 'mapped';
+----
+30	30
+
+# Survival: how many cases come back identical, out of how many were run.
+query II
+SELECT count(*) FILTER (WHERE panduck_blocks_to_pandoc_blocks(panduck_pandoc_ast_to_blocks(ast)) = ast), count(*)
+FROM rt;
+----
+30	30
+
+# The names of any that do not, so a failure says which constructor broke.
+query I
+SELECT ctor FROM rt
+WHERE panduck_blocks_to_pandoc_blocks(panduck_pandoc_ast_to_blocks(ast)) IS DISTINCT FROM ast
+ORDER BY ctor;
+----

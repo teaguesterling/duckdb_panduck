@@ -67,11 +67,8 @@ void MwScan(ClientContext &, TableFunctionInput &input, DataChunk &output) {
 		const auto &row = data.rows[state.offset];
 		output.data[0].SetValue(count, Value(row.kind));
 		output.data[1].SetValue(count, Value(row.element_type));
-		// Behaviour unchanged: HasContent() is `present AND non-empty`, so absent and
-		// empty still both become SQL NULL, exactly as `row.content.empty()` did here
-		// before the move. See panduck/block.hpp.
-		output.data[2].SetValue(count,
-		                        row.content.HasContent() ? Value(row.content.value) : Value(LogicalType::VARCHAR));
+		// Absent is NULL; present is the string, '' included (#107).
+		output.data[2].SetValue(count, row.content.is_null ? Value(LogicalType::VARCHAR) : Value(row.content.value));
 		output.data[3].SetValue(count, Value::INTEGER(row.level));
 		output.data[4].SetValue(count, Value(row.encoding));
 		output.data[5].SetValue(count, DuckBlockTypes::CreateAttributesMap(row.attributes));

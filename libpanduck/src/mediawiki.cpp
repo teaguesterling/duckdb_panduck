@@ -226,6 +226,7 @@ void ParseInlines(const std::string &s, int level, std::vector<MwInline> &out) {
 				MwInline node;
 				node.element_type = DuckBlockVocabulary::INLINE_CODE;
 				node.content = s.substr(i + 6, close - i - 6);
+				node.content_present = true; // `<code></code>` is '' and not absent (#107)
 				node.level = level;
 				out.push_back(node);
 				i = close + 7;
@@ -593,6 +594,7 @@ private:
 		b.element_type = DuckBlockVocabulary::TYPE_CODE;
 		b.level = 1;
 		b.content = pre_;
+		b.content_present = true;
 		blocks_.push_back(std::move(b));
 		pre_.clear();
 	}
@@ -652,6 +654,7 @@ private:
 			c.element_type = DuckBlockVocabulary::TYPE_CODE;
 			c.level = 1;
 			c.content = ln.text;
+			c.content_present = true;
 			// `lang="python"` on syntaxhighlight; `<pre>` never carries one.
 			size_t lp = ln.attrs.find("lang");
 			if (lp != std::string::npos) {
@@ -792,7 +795,8 @@ std::vector<Block> ReadMediaWiki(const std::string &src) {
 		Block row;
 		row.kind = block.kind.empty() ? DuckBlockVocabulary::KIND_BLOCK : block.kind;
 		row.element_type = block.element_type;
-		row.content = block.content;
+		// '' where the source wrote an empty value, NULL only where it wrote none (#107).
+		row.content = block.content.empty() && !block.content_present ? NullableString::Null() : block.content;
 		// ENCODING SET EXPLICITLY, not defaulted. MwRow defaulted this field to
 		// ENCODING_TEXT and the loop only overrode it when the block carried one
 		// (`if (!block.encoding.empty())`); panduck::Block defaults it to empty,
@@ -815,7 +819,7 @@ std::vector<Block> ReadMediaWiki(const std::string &src) {
 			child.encoding = inl.encoding.empty() ? DuckBlockVocabulary::ENCODING_TEXT : inl.encoding;
 			child.kind = DuckBlockVocabulary::KIND_INLINE;
 			child.element_type = inl.element_type;
-			child.content = inl.content;
+			child.content = inl.content.empty() && !inl.content_present ? NullableString::Null() : inl.content;
 			child.attributes = inl.attributes;
 			child.level = inl.level > 0 ? inl.level : block_level + 1;
 			child.element_order = order++;

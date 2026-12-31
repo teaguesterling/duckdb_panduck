@@ -1,0 +1,27 @@
+# name: test/sql/rst_code_bodies.test
+# description: read_rst_blocks() -- a code block's body reads as written: text kept, empty is '', never NULL (#107)
+# group: [sql]
+
+require panduck
+
+# A NON-EMPTY AND AN EMPTY CODE BODY IN ONE DOCUMENT: both read as written, in order.
+query TT
+SELECT content IS NULL, content FROM read_rst_blocks_string(
+  E'.. code-block:: python\n\n   x = 1\n\nMid.\n\n.. code-block:: python\n\nAfter.\n') WHERE element_type = 'code' AND kind = 'block' ORDER BY element_order
+----
+false	x = 1
+false	(empty)
+
+# A directive with options and no body (the options are not the body): the code block was written, so its body is '' (or the text given), never NULL.
+query TT
+SELECT content IS NULL, content FROM read_rst_blocks_string(
+  E'.. code-block:: python\n   :linenos:\n\nAfter.\n') WHERE element_type = 'code' AND kind = 'block'
+----
+false	(empty)
+
+# A directive at end of input: the code block was written, so its body is '' (or the text given), never NULL.
+query TT
+SELECT content IS NULL, content FROM read_rst_blocks_string(
+  E'.. code-block:: python') WHERE element_type = 'code' AND kind = 'block'
+----
+false	(empty)

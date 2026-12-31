@@ -1,0 +1,30 @@
+# name: test/sql/rst_empty_content.test
+# description: read_rst_blocks() -- an empty value is '' and an absent one is NULL (#107)
+# group: [sql]
+
+require panduck
+
+# AN EMPTY CODE BLOCK HAS A BODY, AND THE BODY IS ''. The directive was written, so the
+# field is present; only its text is empty. NULL here would say "no body at all", which
+# is what a list or a rule says.
+query TTT
+SELECT element_type, content IS NULL, content = '' FROM read_rst_blocks_string(
+  E'.. code-block:: python\n\nAfter.\n') WHERE element_type = 'code'
+----
+code	false	true
+
+# The same holds for a non-empty neighbour: the paragraph keeps its text.
+query T
+SELECT content FROM read_rst_blocks_string(
+  E'.. code-block:: python\n\nAfter.\n') WHERE element_type = 'paragraph'
+----
+After.
+
+# ABSENT STAYS NULL. A bullet list holds items and has no text of its own, and an image
+# with no `:alt:` has no alt text. Neither field was written in the source.
+query TT
+SELECT element_type, content IS NULL FROM read_rst_blocks_string(
+  E'- a\n- b\n\n.. image:: a.png\n') WHERE element_type IN ('list', 'image') ORDER BY element_order
+----
+list	true
+image	true

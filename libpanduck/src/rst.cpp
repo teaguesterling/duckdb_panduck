@@ -226,6 +226,7 @@ void ParseInlines(const std::string &s, int level, std::vector<RstInline> &out) 
 			auto close = s.find("``", i + 2);
 			if (close != std::string::npos) {
 				emit(DuckBlockVocabulary::INLINE_CODE, s.substr(i + 2, close - i - 2), std::string());
+				out.back().content_present = true; // an empty literal is '' and not absent (#107)
 				i = close + 2;
 				continue;
 			}
@@ -649,6 +650,7 @@ private:
 					RstBlock b;
 					b.element_type = DuckBlockVocabulary::TYPE_CODE;
 					b.content = RawBody(i, end, line.indent);
+					b.content_present = true;
 					b.level = depth;
 					blocks_.push_back(std::move(b));
 					i = end - 1;
@@ -976,6 +978,7 @@ private:
 		auto alt = options.find("alt");
 		if (alt != options.end()) {
 			img.content = alt->second;
+			img.content_present = true;
 		}
 		img.attributes = std::move(options);
 		img.attributes["src"] = src;
@@ -1017,6 +1020,7 @@ private:
 			RstBlock b;
 			b.element_type = DuckBlockVocabulary::TYPE_CODE;
 			b.content = RawBody(code, to, line.indent);
+			b.content_present = true;
 			b.language = line.text;
 			b.level = depth;
 			b.attributes = std::move(options);
@@ -1281,7 +1285,8 @@ std::vector<Block> ReadRst(const std::string &src) {
 		// kind='value' row. Preserved exactly as BuildRows had it.
 		row.kind = DuckBlockVocabulary::KIND_BLOCK;
 		row.element_type = block.element_type;
-		row.content = block.content;
+		// '' where the source wrote an empty value, NULL only where it wrote none (#107).
+		row.content = block.content.empty() && !block.content_present ? NullableString::Null() : block.content;
 		// ENCODING SET EXPLICITLY, not defaulted. RstRow defaulted this field to
 		// ENCODING_TEXT and the loop only overrode it when the block carried one
 		// (`if (!block.encoding.empty())`); panduck::Block defaults it to empty,
@@ -1334,7 +1339,7 @@ std::vector<Block> ReadRst(const std::string &src) {
 			child.encoding = DuckBlockVocabulary::ENCODING_TEXT;
 			child.kind = DuckBlockVocabulary::KIND_INLINE;
 			child.element_type = inl.element_type;
-			child.content = inl.content;
+			child.content = inl.content.empty() && !inl.content_present ? NullableString::Null() : inl.content;
 			child.level = inl.level > 0 ? inl.level : block_level + 1;
 			child.element_order = order++;
 			child.attributes = inl.attributes;

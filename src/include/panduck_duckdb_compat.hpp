@@ -7,7 +7,7 @@
 #include "duckdb/function/table_function.hpp"
 // DuckDB main moved the definitions of GlobalTableFunctionState,
 // TableFunctionBindInput and TableFunctionInput out of table_function.hpp, which
-// now only forward-declares them. The header is absent on the v1.5 pin, where
+// now only forward-declares them. The header is absent on the v2.0.1 pin, where
 // table_function.hpp still defines them, so the include must be conditional.
 #if __has_include("duckdb/function/table_function_input.hpp")
 #include "duckdb/function/table_function_input.hpp"

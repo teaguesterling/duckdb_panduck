@@ -178,8 +178,7 @@ The First Chapter	first-ch
 query I
 SELECT count(*) FROM (
   SELECT title, id FROM read_csv('test/fixtures/slug_pandoc_cases.txt', delim = chr(1), header = false,
-                                 quote = '', escape = '', columns = {'title': 'VARCHAR', 'id': 'VARCHAR'},
-                                 strict_mode = false)
+                                 quote = '', escape = '', columns = {'title': 'VARCHAR', 'id': 'VARCHAR'})
   EXCEPT
   SELECT * FROM (VALUES
     ('Zoë''s notes', 'zoës-notes'),
@@ -268,8 +267,7 @@ SELECT count(*) FROM (
     ('end.', 'end.')) v(title, id)
   EXCEPT
   SELECT title, id FROM read_csv('test/fixtures/slug_pandoc_cases.txt', delim = chr(1), header = false,
-                                 quote = '', escape = '', columns = {'title': 'VARCHAR', 'id': 'VARCHAR'},
-                                 strict_mode = false)
+                                 quote = '', escape = '', columns = {'title': 'VARCHAR', 'id': 'VARCHAR'})
 );
 ----
 0

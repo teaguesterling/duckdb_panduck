@@ -46,8 +46,7 @@ def main():
 query I
 SELECT count(*) FROM (
   SELECT title, id FROM read_csv('test/fixtures/slug_pandoc_cases.txt', delim = chr(1), header = false,
-                                 quote = '', escape = '', columns = {{'title': 'VARCHAR', 'id': 'VARCHAR'}},
-                                 strict_mode = false)
+                                 quote = '', escape = '', columns = {{'title': 'VARCHAR', 'id': 'VARCHAR'}})
   EXCEPT
   SELECT * FROM (VALUES
     {values}) v(title, id)
@@ -56,8 +55,7 @@ SELECT count(*) FROM (
     {values}) v(title, id)
   EXCEPT
   SELECT title, id FROM read_csv('test/fixtures/slug_pandoc_cases.txt', delim = chr(1), header = false,
-                                 quote = '', escape = '', columns = {{'title': 'VARCHAR', 'id': 'VARCHAR'}},
-                                 strict_mode = false)
+                                 quote = '', escape = '', columns = {{'title': 'VARCHAR', 'id': 'VARCHAR'}})
 );
 ----
 0
